@@ -333,7 +333,7 @@
         if (!canContinue(true)) return;
         const errors = model.validate(map);
         if (errors.length) { message('Cannot export:\n' + errors.join('\n'), true); return; }
-        download('new_map.json'); message('Map downloaded. Copy it to both server/data/maps and docs/data.');
+        download('new_map.json'); message('Map downloaded. Copy it to server/data/maps/new_map/new_map.json and docs/data/maps/new_map/new_map.json. Add variants on the server as described in the README.');
     });
     $('save-draft').addEventListener('click', () => {
         if (!canContinue(true)) return;

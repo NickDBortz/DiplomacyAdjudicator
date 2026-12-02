@@ -15,7 +15,7 @@ def starting_units_for(variant, player_count):
     return units
 
 class Game:
-    def __init__(self, json_file='data/maps/classic_map.json', start_phase=None, neutral_powers=None, render=True, allow_transformations=False, power_groups=None, variant=None, escalation_players=None):
+    def __init__(self, json_file='data/maps/classic_map/classic_map.json', start_phase=None, neutral_powers=None, render=True, allow_transformations=False, power_groups=None, variant=None, escalation_players=None):
         self.variant = variant or {}
         if neutral_powers is None:
             neutral_powers = self.variant.get('make_neutral')

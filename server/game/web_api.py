@@ -76,7 +76,7 @@ def get_valid_orders(game, player):
     ]
 
 
-def new_game(map_path='data/maps/classic_map.json', start_phase=None, neutral_powers=None, power_groups=None, variant=None, escalation_players=None):
+def new_game(map_path='data/maps/classic_map/classic_map.json', start_phase=None, neutral_powers=None, power_groups=None, variant=None, escalation_players=None):
     kwargs = {'json_file': map_path, 'render': False}
     if start_phase is not None:
         kwargs['start_phase'] = start_phase

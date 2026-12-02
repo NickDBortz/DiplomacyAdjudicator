@@ -2,6 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
 const path = require('node:path');
+const fs = require('node:fs');
 const builder = require('../tools/map_builder_model.js');
 
 function fixture() {
@@ -37,9 +38,19 @@ test('complete two-coast map validates and contains the game format', () => {
     assert.equal(map.vertices.length, 12);
 });
 
-test('the existing classic map remains valid', () => {
-    const classic = require('../server/data/maps/classic_map.json');
-    assert.deepEqual(builder.validate(classic), []);
+test('shipped maps validate and match between server and browser data folders', () => {
+    const root = path.resolve(__dirname, '..');
+    const mapNames = directory => fs.readdirSync(directory, { withFileTypes: true })
+        .filter(entry => entry.isDirectory()).map(entry => entry.name).sort();
+    const serverMaps = path.join(root, 'server', 'data', 'maps');
+    const browserMaps = path.join(root, 'docs', 'data', 'maps');
+    assert.deepEqual(mapNames(serverMaps), mapNames(browserMaps));
+    for (const name of mapNames(serverMaps)) {
+        const serverMap = JSON.parse(fs.readFileSync(path.join(serverMaps, name, `${name}.json`), 'utf8'));
+        const browserMap = JSON.parse(fs.readFileSync(path.join(browserMaps, name, `${name}.json`), 'utf8'));
+        assert.deepEqual(builder.validate(serverMap), [], name);
+        assert.deepEqual(browserMap, serverMap, `${name}: browser map must match server map`);
+    }
 });
 
 test('renaming and removing adjacency updates references on both sides', () => {

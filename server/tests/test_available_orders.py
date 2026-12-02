@@ -10,7 +10,7 @@ from game.orders import AdvanceOrder
 from game.unit import Unit
 
 
-MAP = str(Path(__file__).resolve().parents[1] / 'data' / 'maps' / 'classic_map.json')
+MAP = str(Path(__file__).resolve().parents[1] / 'data' / 'maps' / 'classic_map' / 'classic_map.json')
 
 
 def new_game(phase=None):

@@ -10,7 +10,7 @@ ESCALATION_COLORS = [
 ]
 
 class MapLoader:
-    def __init__(self, json_file='/data/maps/classic_map/classic_map.json', variant=None, escalation_players=None):
+    def __init__(self, json_file='data/maps/classic_map/classic_map.json', variant=None, escalation_players=None):
         self.json_file = json_file
         self.escalation_players = escalation_players
         self.variant = variant if variant is not None else {}

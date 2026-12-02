@@ -175,11 +175,11 @@ Open `tools/map_builder.html` in a browser. The editor runs locally; it does not
 2. Set its abbreviation, owner, land/water classification, and supply-center status, then apply the details. Select adjacent provinces and, for a two-coast land province, assign the appropriate neighbors to its north coast, south coast, or both. Adjacencies are reciprocal.
 3. Use the click-action menu to place the label, army, fleet/coast, and supply-center markers as applicable. A two-coast province also needs a south-coast fleet position. These positions are drawing locations, not starting units.
 
-Set the win count and water color, then **Validate and download map**. Copy the downloaded JSON, with the same filename, to both `server/data/maps/` and `docs/data/`. The image is only a tracing reference and is not required by the game. Use **Download draft** to save incomplete work; import that JSON and reselect the same-sized reference image to resume. Existing map JSON can also be imported for editing. The editor replaces the former separate JSON, polygon, and position scripts.
+Set the win count and water color, then **Validate and download map**. Save the downloaded JSON as both `server/data/maps/new_map/new_map.json` and `docs/data/maps/new_map/new_map.json` (replace `new_map` consistently with your map ID). Add `server/data/maps/new_map/variants/standard_variant.json` containing `{}` so the lobby can start a standard game on the map. The image is only a tracing reference and is not required by the game. Use **Download draft** to save incomplete work; import that JSON and reselect the same-sized reference image to resume. Existing map JSON can also be imported for editing. The editor replaces the former separate JSON, polygon, and position scripts.
 
 ## Custom map format
 
-Maps are JSON files. To use a map in the web game, put the same file in both `server/data/maps/` (rules) and `docs/data/` (drawing). The host can then pick it in the lobby. The default is `classic_map.json`. A map has these top-level fields:
+Maps use matching nested paths: `server/data/maps/<map_id>/<map_id>.json` for rules and `docs/data/maps/<map_id>/<map_id>.json` for drawing. Keep these JSON files identical. Variants live only in `server/data/maps/<map_id>/variants/`; include `standard_variant.json` containing `{}` for the standard rules. The host can then pick the map in the lobby. The default map is `classic_map/classic_map.json` within each maps directory. A map has these top-level fields:
 
 | Field | Meaning |
 | --- | --- |
@@ -205,7 +205,7 @@ Drawing the map also needs layout data on each territory:
 - `army_pos` and `coast_pos` for land territories; `south_coast_pos` is also used for fleets on a south coast.
 - `supply_center_pos` for land supply centers.
 
-All positions are pixel coordinates within `width` by `height`. `var_name` appears in the included JSON but is not used. See `server/data/maps/classic_map.json` for a full example.
+All positions are pixel coordinates within `width` by `height`. `var_name` appears in the included JSON but is not used. See `server/data/maps/classic_map/classic_map.json` for a full example.
 
 ### Variants
 
@@ -216,5 +216,5 @@ Place variant JSON files in the map's `variants` directory on the server. The br
 To run the command-line game with a custom map, from `server/`:
 
 ```bash
-python -c "from game.game import Game; Game(json_file='data/maps/my_map.json').do_gameplay_loop()"
+python -c "from game.game import Game; Game(json_file='data/maps/my_map/my_map.json').do_gameplay_loop()"
 ```
