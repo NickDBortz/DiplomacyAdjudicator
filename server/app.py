@@ -12,9 +12,10 @@ from pathlib import Path
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from game import web_api
+from game.game import starting_units_for
 from game.enums import FALL_PHASE, FALL_RETREAT_PHASE, PLACEMENT_PHASE
 from name_filter import clean_name
 
@@ -68,6 +69,11 @@ class OrderRequest(BaseModel):
 
 class DrawRequest(BaseModel):
     power: str
+
+class GameRequest(BaseModel):
+    map: str = DEFAULT_MAP
+    variant: str = 'standard_variant'
+    player_count: int = Field(default=2, strict=True)
 
 class LobbyRequest(BaseModel):
     user_name: str
@@ -387,7 +393,22 @@ def get_maps():
 
 @app.get('/maps/{map_id}/variants')
 def get_variants(map_id: str):
-    return [{'id': v, 'name': v.replace('_', ' ').title()} for v in _available_variants(map_id)]
+    if map_id not in _available_maps():
+        raise HTTPException(400, 'Unknown map.')
+    result = []
+    for variant_id in _available_variants(map_id):
+        variant = _load_variant(map_id, variant_id)
+        result.append({
+            'id': variant_id,
+            'name': variant_id.replace('_', ' ').title(),
+            'player_counts': [
+                int(count) for count in (
+                    variant.get('starting_units_by_player_count')
+                    or variant.get('starting_unit_by_player_count', {})
+                )
+            ],
+        })
+    return result
 
 @app.get('/lobbies')
 def get_lobbies():
@@ -874,13 +895,13 @@ def _handle_game_message(lobby, user_name, kind, msg):
             state = game.game_state
             phase, year = state.get_phase(), state.year
             pending, members = [], []
-            if year == 1901 and phase in (FALL_PHASE, FALL_RETREAT_PHASE):
+            if year == state.start_year and phase in (FALL_PHASE, FALL_RETREAT_PHASE):
                 try:
                     pending, members = _coin_flip_pending(lobby, game)
                 except (OSError, ValueError, TypeError) as error:
                     return fail(str(error))
             game.adjudicator.resolve_orders()
-            if (year == 1901 and phase in (FALL_PHASE, FALL_RETREAT_PHASE)
+            if (year == state.start_year and phase in (FALL_PHASE, FALL_RETREAT_PHASE)
                     and state.get_phase() != FALL_RETREAT_PHASE):
                 _assign_coin_flip_powers(lobby, game, pending, members)
             lobby['orders_revealed'] = False
@@ -1615,16 +1636,34 @@ def _get(game_id):
     return game
 
 def _check_power(game, power):
-    if game.game_state.get_player(power) is None:
-        raise HTTPException(400, f'Unknown power: {power}')
+    player = game.game_state.get_player(power)
+    if player is None or isinstance(player, list) or player.name not in web_api.playable_powers(game):
+        raise HTTPException(400, f'Unknown or unplayable power: {power}')
 
 @app.post('/games')
-def create_game():
+def create_game(req: GameRequest | None = None):
+    req = req or GameRequest()
+    if req.map not in _available_maps():
+        raise HTTPException(400, 'Unknown map.')
+    if req.variant not in _available_variants(req.map):
+        raise HTTPException(400, 'Unknown variant.')
+    variant = _load_variant(req.map, req.variant)
+    try:
+        names = None
+        if variant.get('escalation'):
+            starting_units_for(variant, req.player_count)
+            names = [f'Player {index + 1}' for index in range(req.player_count)]
+        game = web_api.new_game(
+            str(MAPS_DIR / req.map / f'{req.map}.json'),
+            variant=variant, escalation_players=names,
+        )
+    except ValueError as error:
+        raise HTTPException(400, str(error)) from error
     with _lock:
         if len(_games) >= MAX_GAMES:
             _games.pop(next(iter(_games)))
         game_id = uuid.uuid4().hex
-        _games[game_id] = web_api.new_game()
+        _games[game_id] = game
     return {'game_id': game_id, 'state': web_api.get_state(_games[game_id])}
 
 @app.get('/games/{game_id}')
@@ -1650,7 +1689,10 @@ def submit_order(game_id: str, req: OrderRequest):
 def resolve(game_id: str):
     game = _get(game_id)
     with _lock:
-        return web_api.resolve(game)
+        try:
+            return web_api.resolve(game)
+        except ValueError as error:
+            raise HTTPException(400, str(error)) from error
 
 @app.post('/games/{game_id}/draw')
 def draw(game_id: str, req: DrawRequest):

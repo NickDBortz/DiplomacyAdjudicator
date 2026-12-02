@@ -28,6 +28,7 @@ class GameState:
             self.resolution_phases.append(PLACEMENT_PHASE)
         self.resolution_phase = 0
         
+        self.start_year = start_date
         self.year = start_date
         self.winner = None
         self.winner_name = None

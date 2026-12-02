@@ -1647,6 +1647,8 @@ function render(state) {
         ? ` | ${state.placing_player}'s turn to place an army or fleet`
         : '';
     setStatus(`${state.phase} phase, ${state.year}${placementTurn}`);
+    const resolveButton = document.getElementById('resolve');
+    if (resolveButton) resolveButton.disabled = state.phase === 'Placement';
     const popup = document.getElementById('outcome-popup');
     if (popup && (state.winner || state.draw)) {
         popup.classList.remove('hidden');

@@ -16,11 +16,21 @@ def starting_units_for(variant, player_count):
 
 class Game:
     def __init__(self, json_file='data/maps/classic_map.json', start_phase=None, neutral_powers=None, render=True, allow_transformations=False, power_groups=None, variant=None, escalation_players=None):
+        self.variant = variant or {}
+        if neutral_powers is None:
+            neutral_powers = self.variant.get('make_neutral')
+        if power_groups is None:
+            groups = self.variant.get('power_groups')
+            power_groups = [list(group) for group in groups] if groups is not None else None
         # Create a map loader to load the json file and populate the rest of the objects
         loader = MapLoader(json_file, variant=variant, escalation_players=escalation_players)
 
         players, territories, supply_centers_to_win, width, height, vertices, water_color, territories_obj, start_date = loader.load_map_json()
 
+        if power_groups is None and self.variant.get('coin_flip'):
+            power_groups = [[player.name] for player in players
+                            if player.name not in self.variant['coin_flip']
+                            and player.name not in (neutral_powers or [])]
         escalation = bool(variant and variant.get('escalation'))
         starting_units = starting_units_for(variant, len(players)) if escalation else 0
 

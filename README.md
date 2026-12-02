@@ -21,7 +21,7 @@ A Python implementation of Diplomacy's map, orders, and turn adjudication, with 
 
 The front end in `docs/` is published to GitHub Pages and talks to the backend hosted on Render. The main menu offers:
 
-- **Singleplayer**: one browser plays every power. Choose a power, enter its orders, switch to the next power, and resolve when all orders are in.
+- **Singleplayer**: one browser plays every power. Choose a variant under **Variant for New Game**, then click **New Game** to apply it. For Escalation, also choose the number of players (2-6); the browser controls each numbered player in turn. Choose a power, enter its orders, switch to the next power, and resolve when all orders are in. Neutral powers and pending coin-flip powers cannot be selected.
 - **Multiplayer**: host or join a game where each player controls one power.
 
 Use the sidebar's **Help** tab for a rules overview; submit orders from the main view or the **Game** tab.
@@ -83,7 +83,7 @@ The game cycles through Spring and Fall movement, retreat, and adjustment phases
 
 Maps define players and territory ownership but not starting units. The classic map begins in Adjustment, so players build their starting units at their home supply centers before the first movement phase.
 
-For variants with `coin_flip` powers, each listed power starts without units and is independently assigned to a random player controlling a power after the first Fall and any retreats, before the next adjustment. Spectators and vacant seats are not eligible; disconnected players retain their seats and remain eligible.
+For variants with `coin_flip` powers, each listed power starts without units and is independently assigned to a random player controlling a power after the first Fall and any retreats, before the next adjustment. This follows the variant's starting year (1914 for the two-player variant), not a fixed calendar year. Spectators and vacant seats are not eligible; disconnected players retain their seats and remain eligible. In singleplayer, assignment extends one of the variant's power groups, and the newly assigned power becomes selectable.
 
 The eight-player variant adds the Ottoman Empire and assigns it Rumania, Bulgaria, Serbia, Albania, and Greece. Its supply centers are home centers where it can build.
 
@@ -158,7 +158,9 @@ Run the frontend tests from the repository root with Node.js:
 node --test
 ```
 
-The `Run Tests` workflow runs the backend suite on every push.
+The variant regression matrix discovers every shipped variant JSON and exercises both the singleplayer HTTP API and multiplayer lobby/game handlers. It covers starting ownership and builds, neutral powers, grouped victories and exact win thresholds, movement and the first yearly cycle, coin-flip assignment, draw voting, and save/restore. Escalation runs at every supported player count (2-6), including placement turn enforcement and home-center selection. Frontend tests cover selecting every variant and refreshing the playable powers.
+
+The `Run Tests` workflow runs both suites on every push. These automated scenarios complement the detailed adjudication tests; they are not an exhaustive proof of every possible game position or a substitute for browser playtesting.
 
 ## Deployment
 

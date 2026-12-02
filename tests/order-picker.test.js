@@ -94,6 +94,21 @@ test('a unique adjustment order is selected but not submitted', () => {
     assert.match(elements['map-order-status'].textContent, /Submit to confirm/);
 });
 
+test('escalation home-center orders select and highlight the controlled center', () => {
+    const { context, elements } = createPicker();
+    context.window.diplomacy.state = { phase: 'Home Selection' };
+    context.setOrderPicker(['Home PAR', 'Home BRE', 'Home MAR']);
+    context.selectMapTerritory('PAR');
+    assert.equal(elements['order-choice'].value, 'Home PAR');
+    assert.equal(elements['map-selected-order'].textContent, 'Selected order: Home PAR');
+    assert.equal(elements['map-build-options'].hidden, true);
+    const highlights = context.orderHighlightData('PAR', '', 'Home PAR', [context.orderDetails('Home PAR')]);
+    assert.deepEqual([...highlights.sources], ['PAR']);
+    assert.deepEqual([...highlights.targets], []);
+    context.setOrderPicker(['Home BRE', 'Home MAR']);
+    assert.equal(elements['order-choice'].value, '');
+});
+
 test('map build choices select legal army and fleet coasts and stay in sync with the picker', () => {
     const { context, elements } = createPicker();
     context.initOrderPicker();
