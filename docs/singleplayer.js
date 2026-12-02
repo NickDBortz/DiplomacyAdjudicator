@@ -13,14 +13,39 @@ let greatPower;
 let drawVotes = [];
 let queuedOrders = {};
 let orderRequestId = 0;
+let variants = [];
 
 const infoElement = document.getElementById('info');
 
+function updateVariantControls() {
+  const variant = variants.find(item => item.id === document.getElementById('variant-select').value);
+  const counts = variant.player_counts;
+  const select = document.getElementById('player-count');
+  const previous = select.value;
+  select.replaceChildren(...counts.map(count => new Option(String(count), String(count))));
+  if (counts.includes(Number(previous))) select.value = previous;
+  document.getElementById('escalation-player-count').hidden = counts.length === 0;
+}
+
+async function loadVariants() {
+  variants = await request('GET', '/maps/classic_map/variants');
+  const select = document.getElementById('variant-select');
+  select.replaceChildren(...variants.map(variant => new Option(variant.name, variant.id)));
+  select.value = 'standard_variant';
+  select.disabled = false;
+  select.addEventListener('change', updateVariantControls);
+  updateVariantControls();
+}
+
 Object.assign(window.diplomacy, {
   async newGame() {
-    const r = await request('POST', '/games');
+    const r = await request('POST', '/games', {
+      variant: document.getElementById('variant-select').value,
+      player_count: Number(document.getElementById('player-count').value) || 2,
+    });
     gameId = r.game_id;
     render(r.state);
+    populateGreatPowerSelect();
     await refreshAvailableOrders();
   },
   async order(order, power) {
@@ -39,6 +64,7 @@ Object.assign(window.diplomacy, {
   },
   async resolve() {
     render(await request('POST', `/games/${gameId}/resolve`));
+    populateGreatPowerSelect();
     await refreshAvailableOrders();
   },
   help() { console.log(CONSOLE_HELP); },
@@ -74,18 +100,22 @@ function populateGreatPowerSelect() {
   option.value = '';
   option.textContent = '-- Select a Great Power --';
   select.appendChild(option);
-  select.addEventListener('change', () => {
-    greatPower = select.value;
-    setGreatPowerInfo();
-    refreshAvailableOrders();
-  });
   for (const p of window.diplomacy.state.players) {
+    if (!window.diplomacy.state.playable_powers.includes(p.name)) continue;
     const option = document.createElement('option');
     option.value = p.name;
     option.textContent = p.name;
     select.appendChild(option);
   }
+  select.value = window.diplomacy.state.playable_powers.includes(greatPower) ? greatPower : '';
+  greatPower = select.value;
 }
+
+document.getElementById('greatpower').addEventListener('change', () => {
+  greatPower = document.getElementById('greatpower').value;
+  setGreatPowerInfo();
+  refreshAvailableOrders();
+});
 
 function setGreatPowerInfo() {
   setOrderMessage('');
@@ -144,6 +174,10 @@ function setGreatPowerInfo() {
             }
           }
         }
+      }
+
+      if (state.phase === 'Placement' || state.phase === 'Home Selection') {
+        infoElement.textContent += phaseInfoLines(state, greatPower).join('\n') + '\n';
       }
 
       if (queuedOrders[greatPower] && queuedOrders[greatPower].length > 0) {
@@ -228,8 +262,8 @@ async function init() {
   initSidebar();
   setStatus('Connecting to server (may take ~30s if it was asleep)...');
   await loadMap();
+  await loadVariants();
   await window.diplomacy.newGame();
-  populateGreatPowerSelect();
   console.log(CONSOLE_HELP);
 }
 

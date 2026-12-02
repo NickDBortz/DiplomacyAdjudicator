@@ -7,7 +7,7 @@ const vm = require('node:vm');
 const root = path.join(__dirname, '..');
 const source = fs.readFileSync(path.join(root, 'docs', 'shared.js'), 'utf8');
 const pickerSource = source.slice(source.indexOf('let availableOrders = [];'), source.indexOf('function downloadGameSave('));
-const mapData = JSON.parse(fs.readFileSync(path.join(root, 'docs', 'data', 'classic_map.json'), 'utf8'));
+const mapData = JSON.parse(fs.readFileSync(path.join(root, 'docs', 'data', 'maps', 'classic_map', 'classic_map.json'), 'utf8'));
 
 function createPicker() {
     class Option {
@@ -92,6 +92,21 @@ test('a unique adjustment order is selected but not submitted', () => {
     assert.equal(elements['map-build-options'].hidden, true);
     assert.equal(elements['map-selected-order'].textContent, 'Selected order: Build A PAR');
     assert.match(elements['map-order-status'].textContent, /Submit to confirm/);
+});
+
+test('escalation home-center orders select and highlight the controlled center', () => {
+    const { context, elements } = createPicker();
+    context.window.diplomacy.state = { phase: 'Home Selection' };
+    context.setOrderPicker(['Home PAR', 'Home BRE', 'Home MAR']);
+    context.selectMapTerritory('PAR');
+    assert.equal(elements['order-choice'].value, 'Home PAR');
+    assert.equal(elements['map-selected-order'].textContent, 'Selected order: Home PAR');
+    assert.equal(elements['map-build-options'].hidden, true);
+    const highlights = context.orderHighlightData('PAR', '', 'Home PAR', [context.orderDetails('Home PAR')]);
+    assert.deepEqual([...highlights.sources], ['PAR']);
+    assert.deepEqual([...highlights.targets], []);
+    context.setOrderPicker(['Home BRE', 'Home MAR']);
+    assert.equal(elements['order-choice'].value, '');
 });
 
 test('map build choices select legal army and fleet coasts and stay in sync with the picker', () => {

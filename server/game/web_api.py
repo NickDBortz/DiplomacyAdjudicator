@@ -1,16 +1,27 @@
 """JSON-friendly helpers around Game for the HTTP API. Each takes an explicit Game."""
+import secrets
+
 from game.game import Game
 from game.unit import Unit
-from game.enums import ARMY, FLEET, HOLD, ADVANCE, SUPPORT, CONVOY, TRANSFORM, BUILD, DISBAND, ADJUSTMENT_PHASE, SPRING_RETREAT_PHASE, FALL_RETREAT_PHASE
+from game.enums import ARMY, FLEET, HOLD, ADVANCE, SUPPORT, CONVOY, TRANSFORM, BUILD, DISBAND, HOME, ADJUSTMENT_PHASE, SPRING_RETREAT_PHASE, FALL_PHASE, FALL_RETREAT_PHASE, PLACEMENT_PHASE
+from game.adjudicator import HOME_SUPPLY_CENTERS
 
 
 ALL_ORDERS = object()  # pass as get_state(power=...) to include every power's orders
 
 
+def playable_powers(game):
+    state = game.game_state
+    assigned = {power for group in state.power_groups or [] for power in group}
+    pending = set(game.variant.get('coin_flip', [])) - assigned
+    excluded = set(state.neutral_powers or []) | pending
+    return [player.name for player in state.player_list if player.name not in excluded]
+
+
 def get_valid_orders(game, player):
     """Return generated orders that can currently be submitted for this player."""
     state = game.game_state
-    if player is None or state.winner is not None or state.draw:
+    if player is None or state.winner is not None or state.draw or player.name not in playable_powers(game):
         return []
 
     phase = state.get_phase()
@@ -18,6 +29,7 @@ def get_valid_orders(game, player):
     adjustment_count = player.units_to_build(state.territory_list) if phase == ADJUSTMENT_PHASE else 0
     queued_builds = [order for order in queued if order.type == BUILD]
     queued_removals = [order for order in queued if order.type == DISBAND]
+    queued_homes = [order for order in queued if order.type == HOME]
     dislodged = game.adjudicator.gather_dislodged()
     positions = [(unit, unit.territory) for unit in dislodged]
     result = []
@@ -26,12 +38,17 @@ def get_valid_orders(game, player):
         for text in game.order_generator.generate_valid_orders(player):
             if text in seen:
                 continue
-            order = game.order_parser._parse_order_string(text.lower())
+            order = game.order_parser._parse_order_string(text.lower(), player)
             if order is None or not order.is_valid or order.unit.owner != player:
                 continue
-            if order.type == BUILD:
+            if order.type == BUILD and phase == ADJUSTMENT_PHASE:
                 if len(queued_builds) >= adjustment_count or any(
                     existing.dest_territory == order.dest_territory for existing in queued_builds
+                ):
+                    continue
+            elif order.type == HOME:
+                if len(queued_homes) >= HOME_SUPPLY_CENTERS or any(
+                    existing.dest_territory == order.dest_territory for existing in queued_homes
                 ):
                     continue
             elif order.type == DISBAND and len(queued_removals) >= -adjustment_count:
@@ -59,10 +76,18 @@ def get_valid_orders(game, player):
     ]
 
 
-def new_game(map_path='data/maps/classic_map.json', start_phase=None):
+def new_game(map_path='data/maps/classic_map.json', start_phase=None, neutral_powers=None, power_groups=None, variant=None, escalation_players=None):
     kwargs = {'json_file': map_path, 'render': False}
     if start_phase is not None:
         kwargs['start_phase'] = start_phase
+    if neutral_powers is not None:
+        kwargs['neutral_powers'] = neutral_powers
+    if power_groups is not None:
+        kwargs['power_groups'] = power_groups
+    if variant is not None:
+        kwargs['variant'] = variant
+    if escalation_players is not None:
+        kwargs['escalation_players'] = escalation_players
     return Game(**kwargs)
 
 
@@ -72,7 +97,11 @@ def serialize_game(game, map_id):
         'map': map_id,
         'phase': state.get_phase(),
         'year': state.year,
-        'winner': state.winner.name if state.winner else None,
+        'start_year': state.start_year,
+        'escalation_players': [player.name for player in state.player_list] if state.escalation else None,
+        'home_owners': {territory.abbr: territory.home_owner.name for territory in state.territory_list
+                        if territory.home_owner} if state.escalation else None,
+        'winner': state.get_winner_name(),
         'draw': state.draw,
         'draw_votes': [player.name for player in state.draw_votes],
         'territory_owners': {territory.abbr: territory.owner.name if territory.owner else None
@@ -93,8 +122,9 @@ def serialize_game(game, map_id):
     }
 
 
-def restore_game(data, map_path):
-    game = new_game(map_path, start_phase=data['phase'])
+def restore_game(data, map_path, power_groups=None, variant=None):
+    game = new_game(map_path, start_phase=data['phase'], power_groups=power_groups, variant=variant,
+                    escalation_players=data.get('escalation_players'))
     state = game.game_state
     territories = {territory.abbr: territory for territory in state.territory_list}
 
@@ -105,6 +135,12 @@ def restore_game(data, map_path):
         territory.temp_coast = None
         owner_name = data['territory_owners'].get(territory.abbr)
         territory.owner = state.get_player(owner_name) if owner_name else None
+
+    if state.escalation:
+        home_owners = data.get('home_owners') or {}
+        for abbr, territory in territories.items():
+            home_name = home_owners.get(abbr)
+            territory.home_owner = state.get_player(home_name) if home_name else None
 
     for player in state.player_list:
         player.units.clear()
@@ -125,7 +161,14 @@ def restore_game(data, map_path):
         territory.owner = state.get_player(owner_name) if owner_name else None
 
     state.year = int(data['year'])
-    state.winner = state.get_player(data['winner']) if data.get('winner') else None
+    state.start_year = int(data.get('start_year', state.start_year))
+    winner_name = data.get('winner')
+    if winner_name:
+        winner = state.get_player(winner_name)
+        if isinstance(winner, list):
+            state.set_winner(winner[0] if winner else None, winner_name)
+        else:
+            state.set_winner(winner)
     state.draw = bool(data.get('draw', False))
     state.draw_votes = [state.get_player(name) for name in data.get('draw_votes', [])]
     state.queued_orders.clear()
@@ -161,7 +204,12 @@ def get_state(game, power=ALL_ORDERS):
             if not unit.disbanded:
                 units.append(_unit_json(unit))
 
-    queued = _visible_orders(state, power)
+    if isinstance(power, str) or power == ALL_ORDERS:
+        queued = _visible_orders(state, power)
+    else:
+        queued = []
+        for p in power:
+            queued.extend(_visible_orders(state, p))
     orders = []
     for order in queued:
         if order.type == HOLD:
@@ -174,6 +222,8 @@ def get_state(game, power=ALL_ORDERS):
             orders.append({'id': len(orders), 'type': TRANSFORM, 'territory': order.unit_territory.abbr})
         if order.type == BUILD:
             orders.append({'id': len(orders), 'type': BUILD, 'territory': order.dest_territory.abbr})
+        if order.type == HOME:
+            orders.append({'id': len(orders), 'type': HOME, 'territory': order.dest_territory.abbr})
         if order.type == DISBAND:
             orders.append({'id': len(orders), 'type': DISBAND, 'territory': order.unit_territory.abbr})
 
@@ -211,10 +261,16 @@ def get_state(game, power=ALL_ORDERS):
                 'supported_coast': supported.coast if is_advance else None,
             })
     
+    placer = state.current_placer()
     return {
         'phase': state.get_phase(),
         'year': state.year,
-        'winner': state.winner.name if state.winner else None,
+        'escalation': state.escalation,
+        'placing_player': placer.name if placer else None,
+        'placements_remaining': (state.starting_units * len(state.player_list)
+                                 - sum(len(p.units) for p in state.player_list)) if placer else 0,
+        'playable_powers': playable_powers(game),
+        'winner': state.get_winner_name(),
         'draw': state.draw,
         'draw_votes': [p.name for p in state.draw_votes],
         'players': [
@@ -231,7 +287,8 @@ def get_state(game, power=ALL_ORDERS):
                 'abbr': t.abbr,
                 'name': t.name,
                 'owner': t.owner.name if t.owner else None,
-                'supply_center': t.is_supply_center
+                'supply_center': t.is_supply_center,
+                'home_owner': t.home_owner.name if t.home_owner else None,
             }
             for t in state.territory_list
         ],
@@ -242,16 +299,30 @@ def get_state(game, power=ALL_ORDERS):
 def submit_order(game, order, power):
     """Submit one order string for a power. Returns {ok, error}."""
     player = game.game_state.get_player(power)
-    if player is None:
+    if player is None or isinstance(player, list):
         return {'ok': False, 'error': f'Unknown power: {power}'}
+    if player.name not in playable_powers(game):
+        return {'ok': False, 'error': f'Power is not playable: {power}'}
     ok = game.submit_order(order, player)
     return {'ok': bool(ok), 'error': None if ok else 'Invalid order'}
 
 def resolve(game):
+    state = game.game_state
+    if state.get_phase() == PLACEMENT_PHASE:
+        raise ValueError('Units must be placed in turn before resolving orders.')
+    phase, year = state.get_phase(), state.year
     game.adjudicator.resolve_orders()
+    if (year == state.start_year and phase in (FALL_PHASE, FALL_RETREAT_PHASE)
+            and state.get_phase() != FALL_RETREAT_PHASE):
+        for power in game.variant.get('coin_flip', []):
+            if not any(power in group for group in state.power_groups):
+                secrets.choice(state.power_groups).append(power)
+        if game.variant.get('coin_flip') and state.winner is None:
+            game.adjudicator._check_for_winner()
     return get_state(game)
 
 def draw(game, power):
     player = game.game_state.get_player(power)
-    game.game_state.vote_draw(player)
+    voters = [game.game_state.get_player(name) for name in playable_powers(game)]
+    game.game_state.vote_draw(player, voters)
     return get_state(game)

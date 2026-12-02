@@ -53,6 +53,16 @@ async function request(method, path, body, loading_screen = false) {
     return res.json();
 }
 
+function syncRequest(method, path, body) {
+    let res;
+    fetch(API_BASE + path, { 
+        method, 
+        headers: body ? { 'Content-Type': 'application/json' } : undefined,
+        body: body ? JSON.stringify(body) : undefined 
+    }).then(response => res = response.json()).catch(error => console.error(error));
+    return res;
+}
+
 function goTo(page) {
     location.href = page;
 }
@@ -109,59 +119,60 @@ function clearSession() {
 // Set by the lobby and game pages so the current host gets Kick and Make host buttons next to other players.
 let playerListKickEnabled = false;
 
-function renderPlayerList(players, selfName, powers = {}, connected = null) {
+function renderPlayerList(lobbyId, players, selfName, powers = {}, connected = null) {
     if (connected) gameInfo.connected = connected;
     const online = gameInfo.connected;
     const inGame = Boolean(gameInfo.state);
     const canManage = playerListKickEnabled && gameInfo.host === selfName;
-    const colors = Object.fromEntries((mapData?.players ?? []).map(p => [p.name, p.color]));
-    const list = document.getElementById('player-list');
-    list.innerHTML = '';
-    for (const name of players) {
-        const isOnline = !online || online.includes(name);
-        const item = document.createElement('li');
-        item.className = 'player-item' + (isOnline ? '' : ' player-offline');
-        const color = colors[powers[name]];
-        if (color) item.style.borderLeftColor = color;
-        const label = document.createElement('span');
-        label.textContent = name === selfName ? `${name} (you)` : name;
-        if (color) label.style.color = color;
-        if (name === gameInfo.host) {
-            const tag = document.createElement('span');
-            tag.className = 'player-tag';
-            tag.textContent = 'host';
-            label.append(' ', tag);
-        }
-        const power = document.createElement('span');
-        power.className = 'player-power';
-        power.textContent = (powers[name] || 'No power selected') + (isOnline ? '' : ' · disconnected');
-        const details = document.createElement('div');
-        details.className = 'player-details';
-        details.append(label, power);
-        item.appendChild(details);
-
-        if (canManage && name !== selfName) {
-            const buttons = document.createElement('div');
-            buttons.className = 'player-buttons';
-            // During a game the host has to control a power, so spectators cannot take the role.
-            if (isOnline && !(inGame && (!powers[name] || powers[name] === 'Spectator'))) {
-                buttons.appendChild(playerActionButton('Make host', 'player-action', `Make ${name} the host`, button => {
-                    confirmAction('Hand Over Host', `Make ${name} the host? They can hand it back to you later.`,
-                        () => sendHostAction(button, { type: 'transfer_host', user_name: name }, 'host_transfer_result'));
-                }));
+    request('GET', `/lobbies/${encodeURIComponent(lobbyId)}/colors`).then((colors) => {
+        const list = document.getElementById('player-list');
+        list.innerHTML = '';
+        for (const name of players) {
+            const isOnline = !online || online.includes(name);
+            const item = document.createElement('li');
+            item.className = 'player-item' + (isOnline ? '' : ' player-offline');
+            const color = colors[powers[name]];
+            if (color) item.style.borderLeftColor = color;
+            const label = document.createElement('span');
+            label.textContent = name === selfName ? `${name} (you)` : name;
+            if (color) label.style.color = color;
+            if (name === gameInfo.host) {
+                const tag = document.createElement('span');
+                tag.className = 'player-tag';
+                tag.textContent = 'host';
+                label.append(' ', tag);
             }
-            buttons.appendChild(playerActionButton('Kick', 'order-delete', `Kick player: ${name}`, button => {
-                const held = inGame && powers[name] && powers[name] !== 'Spectator';
-                const message = held
-                    ? `Remove ${name} from the game? ${powers[name]} will become vacant: its units hold until you give it to someone else.`
-                    : `Remove ${name} from the game?`;
-                confirmAction('Kick Player', message,
-                    () => sendHostAction(button, { type: 'kick_player', user_name: name }, 'kick_result'));
-            }));
-            item.appendChild(buttons);
+            const power = document.createElement('span');
+            power.className = 'player-power';
+            power.textContent = (powers[name] || 'No power selected') + (isOnline ? '' : ' · disconnected');
+            const details = document.createElement('div');
+            details.className = 'player-details';
+            details.append(label, power);
+            item.appendChild(details);
+
+            if (canManage && name !== selfName) {
+                const buttons = document.createElement('div');
+                buttons.className = 'player-buttons';
+                // During a game the host has to control a power, so spectators cannot take the role.
+                if (isOnline && !(inGame && (!powers[name] || powers[name] === 'Spectator'))) {
+                    buttons.appendChild(playerActionButton('Make host', 'player-action', `Make ${name} the host`, button => {
+                        confirmAction('Hand Over Host', `Make ${name} the host? They can hand it back to you later.`,
+                            () => sendHostAction(button, { type: 'transfer_host', user_name: name }, 'host_transfer_result'));
+                    }));
+                }
+                buttons.appendChild(playerActionButton('Kick', 'order-delete', `Kick player: ${name}`, button => {
+                    const held = inGame && powers[name] && powers[name] !== 'Spectator';
+                    const message = held
+                        ? `Remove ${name} from the game? ${powers[name]} will become vacant: its units hold until you give it to someone else.`
+                        : `Remove ${name} from the game?`;
+                    confirmAction('Kick Player', message,
+                        () => sendHostAction(button, { type: 'kick_player', user_name: name }, 'kick_result'));
+                }));
+                item.appendChild(buttons);
+            }
+            list.appendChild(item);
         }
-        list.appendChild(item);
-    }
+    });
 }
 
 function playerActionButton(text, className, label, onClick) {
@@ -254,7 +265,7 @@ function watchLobby(lobbyId, userName, secretToken, onMessage = () => {}) {
                 if (pending.length === 0) delete pendingReplies[msg.type];
             }
             if (msg.type !== 'lobby_update') return;
-            renderPlayerList(msg.players, userName, msg.selected_powers, msg.connected_players);
+            renderPlayerList(lobbyId, msg.players, userName, msg.selected_powers, msg.connected_players);
             const status = lobbyEventMessage(msg, userName);
             if (status) notify(status);
         }, code => {
@@ -262,7 +273,7 @@ function watchLobby(lobbyId, userName, secretToken, onMessage = () => {}) {
             if (SEAT_LOST_CLOSE_CODES.includes(code)) clearSession();
             mainDiv.classList.add('disabled-div');
             if (FINAL_CLOSE_CODES.includes(code)) {
-                renderPlayerList([], userName);
+                renderPlayerList(lobbyId, [], userName);
                 notify(LOBBY_CLOSE_MESSAGES[code] || 'Connection to the lobby was lost.', true);
                 return;
             }
@@ -300,6 +311,13 @@ function phaseInfoLines(state, power) {
     } else if (state.phase === 'Spring Retreat' || state.phase === 'Fall Retreat') {
         lines.push(`Dislodged units for ${power}:`,
             ...mine.filter(u => u.dislodged).map(u => `- ${u.type} in ${u.dislodged_from}`));
+    } else if (state.phase === 'Placement') {
+        lines.push(state.placing_player === power
+            ? `Your turn: place an army or fleet on any open territory (${state.placements_remaining} placements left in total).`
+            : `Waiting for ${state.placing_player} to place a unit.`);
+    } else if (state.phase === 'Home Selection') {
+        lines.push(`Choose three home supply centers for ${power} from the supply centers you control:`,
+            ...player.supply_centers.map(c => `- ${c}`));
     } else if (state.phase === 'Adjustment') {
         const toBuild = player.units_to_build;
         lines.push(`Adjustment for ${power}:`);
@@ -322,7 +340,7 @@ function renderGameInfo() {
     if (gameInfo.host) lines.push(`Host: ${gameInfo.host}`);
     lines.push(`Power: ${gameInfo.power || 'none (spectating)'}`);
     if (state) {
-        const phase = phaseInfoLines(state, gameInfo.power);
+        const phase = (gameInfo.power || '').split('/').flatMap(power => phaseInfoLines(state, power.trim()));
         if (phase.length > 0) lines.push('', ...phase);
         if (state.draw_votes && state.draw_votes.length > 0) {
             lines.push('', 'Draw votes:', ...state.draw_votes.map(v => `- ${v}`));
@@ -351,6 +369,12 @@ function updateGameRole() {
 // The server sends every unit and territory, plus this player's orders (everyone's once revealed).
 function applyGameState(state) {
     const previous = gameInfo.state;
+    if (previous && previous.player_power && state.player_power) {
+        const oldPowers = previous.player_power.split('/').map(power => power.trim());
+        const addedPowers = state.player_power.split('/').map(power => power.trim())
+            .filter(power => power !== 'Spectator' && !oldPowers.includes(power));
+        if (addedPowers.length) notify(`You now control ${addedPowers.join(', ')}.`);
+    }
     if (previous && (previous.phase !== state.phase || previous.year !== state.year ||
         previous.player_power !== state.player_power || state.orders_revealed)) {
         resetOrderFilters();
@@ -360,7 +384,7 @@ function applyGameState(state) {
     gameInfo.power = state.player_power ?? gameInfo.power;
     gameInfo.host = state.host ?? gameInfo.host;
     sessionStorage.setItem('power', gameInfo.power);
-    if (state.lobby_players) renderPlayerList(state.lobby_players, gameInfo.userName, state.selected_powers, state.connected_players);
+    if (state.lobby_players) renderPlayerList(state.lobby_id, state.lobby_players, gameInfo.userName, state.selected_powers, state.connected_players);
     renderHostTools(state);
     const resolveBtn = document.getElementById('resolve');
     if (resolveBtn) resolveBtn.textContent = state.orders_revealed ? 'Resolve Orders' : 'Render Orders';
@@ -414,13 +438,18 @@ function coastMoveChoices(unit, type, targets) {
 
 function orderDetails(text) {
     const parts = text.split(' ');
-    const adjustment = parts[0] === 'Build' || parts[0] === 'Remove';
-    const unit = adjustment ? parts[2].replace(/\([^)]*\)$/, '')
+    const adjustment = ['Build', 'Remove', 'Home'].includes(parts[0]);
+    const unit = adjustment ? adjustmentTerritory(parts).replace(/\([^)]*\)$/, '')
         : `${parts[0]} ${parts[1]}`;
     const action = adjustment ? parts[0] : parts[2].split('(')[0];
     const types = { H: 'Hold', '-': 'Move', S: 'Support', C: 'Convoy', T: 'Transform',
-        Build: 'Build', Remove: 'Remove' };
+        Build: 'Build', Remove: 'Remove', Home: 'Home' };
     return { text, unit, type: types[action] || action };
+}
+
+// "Build A PAR" and "Remove A PAR" name the territory third; "Home PAR" (escalation) names it second.
+function adjustmentTerritory(parts) {
+    return parts[0] === 'Home' ? parts[1] : parts[2];
 }
 
 function replaceOptions(select, placeholder, values, label = value => value) {
@@ -534,8 +563,8 @@ function orderHighlightData(unit, type, selected, orders, showTargets = false) {
         (!selected || o.text === selected));
     for (const order of matches) {
         const parts = order.text.split(' ');
-        const adjustment = parts[0] === 'Build' || parts[0] === 'Remove';
-        const origin = (adjustment ? parts[2] : parts[1]).replace(/\([^)]*\)$/, '');
+        const adjustment = ['Build', 'Remove', 'Home'].includes(parts[0]);
+        const origin = (adjustment ? adjustmentTerritory(parts) : parts[1]).replace(/\([^)]*\)$/, '');
         sources.add(origin);
         if (!adjustment || parts[0] === 'Remove') {
             addUnit(actors, adjustment ? parts[1] : parts[0], origin);
@@ -632,7 +661,7 @@ function updateOrderHighlights() {
     for (const unit of state.units) {
         const abbr = unit.dislodged ? unit.dislodged_from : unit.territory;
         const key = `${unit.type} ${abbr}`;
-        const actor = unit.owner === power && highlights.actors.has(key);
+        const actor = (power || '').split('/').map(name => name.trim()).includes(unit.owner) && highlights.actors.has(key);
         const related = !unit.dislodged && highlights.related.has(key);
         if (!actor && !related) continue;
         if (unit.dislodged) {
@@ -719,7 +748,7 @@ function selectMapTerritory(abbr) {
         renderOrderChoices();
         const sourceOrders = availableOrders.filter(order => order.unit === unitSelect.value &&
             (!typeSelect.value || order.type === typeSelect.value));
-        if (sourceOrders.length === 1 && ['Build', 'Remove'].includes(sourceOrders[0].type)) {
+        if (sourceOrders.length === 1 && ['Build', 'Remove', 'Home'].includes(sourceOrders[0].type)) {
             choiceSelect.value = sourceOrders[0].text;
             updateOrderHighlights();
             setPickerStatus(`Order selected: ${sourceOrders[0].text}. Submit to confirm.`);
@@ -1174,6 +1203,7 @@ async function submitOrder(order) {
 
 async function submitDraw() {
     const r = await sendForReply({ type: 'draw', power: gameInfo.power }, 'draw_result');
+    console.log(r);
     return r.ok ? 'You voted to draw.' : `Draw rejected: ${r.error}`;
 }
 
@@ -1300,7 +1330,7 @@ function initSidebar() {
 
     helpPanel.innerHTML = `
         <h2>How to play</h2>
-        <p>Negotiate with the other powers and compete for supply centers. The first power to reach the map's winning count wins. All orders for a phase resolve at the same time.</p>
+        <p>Negotiate with the other powers and compete for supply centers. The first player to reach the map's winning count across their assigned powers wins. All orders for a phase resolve at the same time.</p>
         <p>Armies move on land; fleets move through water and coastal territories. A unit can hold, move, support another unit, or convoy an army. Support adds strength; equal opposing forces can bounce. Attacks can cut support.</p>
         <h3>Movement: Spring and Fall</h3>
         <p>Select one order for each unit. A unit without an order holds. Filter the available orders by unit and type to narrow the list.</p>
@@ -1504,7 +1534,7 @@ function buildMap() {
 }
 
 async function loadMap(mapId = 'classic_map') {
-    mapData = await (await fetch(`data/${encodeURIComponent(mapId)}.json`)).json();
+    mapData = await (await fetch(`data/maps/${encodeURIComponent(mapId)}/${encodeURIComponent(mapId)}.json`)).json();
     buildMap();
 }
 
@@ -1613,13 +1643,18 @@ function render(state) {
         }
     }
 
-    setStatus(`${state.phase} phase, ${state.year}`);
+    const placementTurn = state.phase === 'Placement' && state.placing_player
+        ? ` | ${state.placing_player}'s turn to place an army or fleet`
+        : '';
+    setStatus(`${state.phase} phase, ${state.year}${placementTurn}`);
+    const resolveButton = document.getElementById('resolve');
+    if (resolveButton) resolveButton.disabled = state.phase === 'Placement';
     const popup = document.getElementById('outcome-popup');
     if (popup && (state.winner || state.draw)) {
         popup.classList.remove('hidden');
         document.getElementById('outcome-title').textContent = state.winner ? 'Victory!' : 'Draw!';
         document.getElementById('outcome-message').textContent = state.winner
-        ? `${state.winner} controls 18 supply centers and wins the game!`
+        ? `${state.winner} controls a combined 18 supply centers and wins the game!`
         : 'All players chose to draw. The game ends in a draw.';
     }
     window.diplomacy.state = state;
