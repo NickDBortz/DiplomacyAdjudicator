@@ -36,6 +36,7 @@ function createScreen(host) {
     if (host) elements['timer-start'] = element();
     const window = { diplomacy: { state: null, timerInterval: null } };
     const gameInfo = { state: null, userName: host ? 'Alice' : 'Bob', host: 'Alice' };
+    const notifications = [];
     let interval;
     const context = vm.createContext({
         window, gameInfo, document: {
@@ -46,6 +47,7 @@ function createScreen(host) {
         render(state) { window.diplomacy.state = state; },
         renderHostTools() {}, renderSubmittedOrders() {}, updateGameRole() {}, renderGameInfo() {},
         setOrderPicker() {}, resetOrderFilters() {}, renderPlayerList() {},
+        notify(message) { notifications.push(message); },
         setInterval(fn) { interval = fn; return 1; },
         clearInterval() { interval = null; },
     });
@@ -53,12 +55,71 @@ function createScreen(host) {
     vm.runInContext(source.slice(source.indexOf('function handleGameMessage('), source.indexOf('// Host tools during a game:')), context);
     vm.runInContext(source.slice(source.indexOf('function formatSeconds('), source.indexOf('function initTimerDial(')), context);
     vm.runInContext(source.slice(source.indexOf('function updateTimerDisplay('), source.indexOf('// Tells the server this is a deliberate exit')), context);
-    return { context, elements, gameInfo, tick: () => interval() };
+    return { context, elements, gameInfo, notifications, tick: () => interval() };
 }
 
 function hidden(elements, id) {
     return elements[id].classList.contains('hidden');
 }
+
+test('phase banner names the current escalation placer and clears the label after placement', () => {
+    const elements = {
+        status: { textContent: '' },
+        units: { innerHTML: '' },
+        'map-orders': { replaceChildren() {} },
+    };
+    const context = vm.createContext({
+        document: { getElementById: id => elements[id] || null },
+        window: { diplomacy: {} },
+        mapData: { territories: [] },
+        updateOrderHighlights() {},
+    });
+    vm.runInContext(source.slice(source.indexOf('function setStatus('), source.indexOf('// Transient popup')), context);
+    vm.runInContext(source.slice(source.indexOf('function render(state)'), source.indexOf('function drawArrow(')), context);
+    const state = {
+        phase: 'Placement', year: 1901, player_power: 'Spectator',
+        players: [], territories: [], units: [], orders: [],
+    };
+    context.render({ ...state, placing_player: 'Alice' });
+    assert.equal(elements.status.textContent, "Placement phase, 1901 | Alice's turn to place an army or fleet");
+
+    context.render({ ...state, placing_player: 'Bob' });
+    assert.equal(elements.status.textContent, "Placement phase, 1901 | Bob's turn to place an army or fleet");
+
+    context.render({ ...state, phase: 'Spring', placing_player: null });
+    assert.equal(elements.status.textContent, 'Spring phase, 1901');
+});
+
+test('newly assigned powers update the player and produce one notification', () => {
+    const { context, gameInfo, notifications } = createScreen(false);
+    context.applyGameState({ player_power: 'France', valid_orders: [] });
+    context.applyGameState({ player_power: 'France / Italy', valid_orders: [] });
+    context.applyGameState({ player_power: 'France / Italy', valid_orders: [] });
+
+    assert.equal(gameInfo.power, 'France / Italy');
+    assert.deepEqual(notifications, ['You now control Italy.']);
+});
+
+test('game info shows adjustments for every controlled power', () => {
+    const info = { textContent: '' };
+    const state = {
+        phase: 'Adjustment',
+        players: [
+            { name: 'France', units_to_build: 0, supply_centers: [] },
+            { name: 'Italy', units_to_build: 1, supply_centers: ['Rome'] },
+        ],
+        units: [],
+    };
+    const context = vm.createContext({
+        gameInfo: { base: '', power: 'France / Italy', state },
+        document: { getElementById: () => info },
+    });
+    vm.runInContext(source.slice(source.indexOf('function phaseInfoLines('), source.indexOf('function updateGameRole(')), context);
+    context.renderGameInfo();
+    assert.match(info.textContent, /Adjustment for France:/);
+    assert.match(info.textContent, /Adjustment for Italy:/);
+    assert.match(info.textContent, /Units to build: 1/);
+});
 
 test('both game pages place timer banners above the map and sidebar content', () => {
     for (const file of ['multiplayer-host.html', 'multiplayer-client.html']) {

@@ -21,7 +21,7 @@ A Python implementation of Diplomacy's map, orders, and turn adjudication, with 
 
 The front end in `docs/` is published to GitHub Pages and talks to the backend hosted on Render. The main menu offers:
 
-- **Singleplayer**: one browser plays every power. Choose a power, enter its orders, switch to the next power, and resolve when all orders are in.
+- **Singleplayer**: one browser plays every power. Choose a variant under **Variant for New Game**, then click **New Game** to apply it. For Escalation, also choose the number of players (2-6); the browser controls each numbered player in turn. Choose a power, enter its orders, switch to the next power, and resolve when all orders are in. Neutral powers and pending coin-flip powers cannot be selected.
 - **Multiplayer**: host or join a game where each player controls one power.
 
 Use the sidebar's **Help** tab for a rules overview; submit orders from the main view or the **Game** tab.
@@ -37,6 +37,8 @@ The free Render instance sleeps when idle, so the first request after a break ca
 2. **Join a game.** Other players choose the lobby from the list (a lock icon marks password-protected lobbies) and enter a name.
 3. **Lobby.** Each player picks a Great Power or chooses to spectate. The host picks the map and can load a save file from an earlier game. The host starts the game once everyone has chosen; powers nobody picked start vacant.
 4. **Playing.** Players submit orders for their own power; other players' orders stay hidden. The host clicks **Render Orders** to show everyone's orders, then **Resolve Orders** to adjudicate. After each resolution the host's browser downloads a save file. Games live only in the server's memory, so keep the latest save to restart a game if the server restarts.
+
+During Escalation's initial unit placement, the phase banner above the map names whose turn it is to place an army or fleet. It updates after each placement and is visible to players and spectators.
 
 Every player gets a secret token when they join. The server checks it on every connection, so players can act only for themselves and only the host can use host controls.
 
@@ -72,7 +74,7 @@ A power with no player is **vacant**. Its units hold, a dislodged unit is disban
 
 ## How the game works
 
-Diplomacy is a strategy game in which powers compete to control supply centers. Armies move over land, fleets move over water and coastal territories, and fleets can convoy armies across connected seas. A unit can hold, move, support another unit, or take part in a convoy. A successful move into a supply center changes its owner. The first power to control the map's `win_count` supply centers wins.
+Diplomacy is a strategy game in which powers compete to control supply centers. Armies move over land, fleets move over water and coastal territories, and fleets can convoy armies across connected seas. A unit can hold, move, support another unit, or take part in a convoy. A successful move into a supply center changes its owner. The first player to control the map's `win_count` supply centers across their assigned powers wins.
 
 The game cycles through Spring and Fall movement, retreat, and adjustment phases; phases with nothing to resolve are skipped. Orders are entered separately but resolve simultaneously.
 
@@ -80,6 +82,10 @@ The game cycles through Spring and Fall movement, retreat, and adjustment phases
 - In Adjustment, build or remove units to match the number of supply centers you own. New units can only be built in an empty home supply center that you still control.
 
 Maps define players and territory ownership but not starting units. The classic map begins in Adjustment, so players build their starting units at their home supply centers before the first movement phase.
+
+For variants with `coin_flip` powers, each listed power starts without units and is independently assigned to a random player controlling a power after the first Fall and any retreats, before the next adjustment. This follows the variant's starting year (1914 for the two-player variant), not a fixed calendar year. Spectators and vacant seats are not eligible; disconnected players retain their seats and remain eligible. In singleplayer, assignment extends one of the variant's power groups, and the newly assigned power becomes selectable.
+
+The eight-player variant adds the Ottoman Empire and assigns it Rumania, Bulgaria, Serbia, Albania, and Greece. Its supply centers are home centers where it can build.
 
 **Draws:** any power can vote to draw. The game ends in a draw once every power that still has supply centers and is controlled by a player has voted. In singleplayer that means every power with supply centers. A player who leaves takes their vote with them.
 
@@ -146,7 +152,15 @@ cd server
 python -m pytest
 ```
 
-The `Run Tests` workflow runs the suite on every push.
+Run the frontend tests from the repository root with Node.js:
+
+```bash
+node --test
+```
+
+The variant regression matrix discovers every shipped variant JSON and exercises both the singleplayer HTTP API and multiplayer lobby/game handlers. It covers starting ownership and builds, neutral powers, grouped victories and exact win thresholds, movement and the first yearly cycle, coin-flip assignment, draw voting, and save/restore. Escalation runs at every supported player count (2-6), including placement turn enforcement and home-center selection. Frontend tests cover selecting every variant and refreshing the playable powers.
+
+The `Run Tests` workflow runs both suites on every push. These automated scenarios complement the detailed adjudication tests; they are not an exhaustive proof of every possible game position or a substitute for browser playtesting.
 
 ## Deployment
 
@@ -161,11 +175,11 @@ Open `tools/map_builder.html` in a browser. The editor runs locally; it does not
 2. Set its abbreviation, owner, land/water classification, and supply-center status, then apply the details. The editor displays province names at the center of each largest polygon to help identify neighbors. Use the **Label size** slider to adjust these editor-only labels; it does not change the game or exported map. Search the adjacency list by name or abbreviation, select adjacent provinces and, for a two-coast land province, assign the appropriate neighbors to its north coast, south coast, or both. Adjacencies are reciprocal.
 3. Use the click-action menu to place the label, army, fleet/coast, and supply-center markers as applicable. Alternatively, use **Set label position to province center** for the selected province; this explicitly saves the same location used by the editor's name overlay. Preview labels alone do not change saved positions. A two-coast province also needs a south-coast fleet position. These positions are drawing locations, not starting units.
 
-Set the win count and water color, then **Validate and download map**. Copy the downloaded JSON, with the same filename, to both `server/data/maps/` and `docs/data/`. The image is only a tracing reference and is not required by the game. Use **Download draft** to save incomplete work; import that JSON and reselect the same-sized reference image to resume. Existing map JSON can also be imported for editing. The editor replaces the former separate JSON, polygon, and position scripts.
+Set the win count and water color, then **Validate and download map**. Save the downloaded JSON as both `server/data/maps/new_map/new_map.json` and `docs/data/maps/new_map/new_map.json` (replace `new_map` consistently with your map ID). Add `server/data/maps/new_map/variants/standard_variant.json` containing `{}` so the lobby can start a standard game on the map. The image is only a tracing reference and is not required by the game. Use **Download draft** to save incomplete work; import that JSON and reselect the same-sized reference image to resume. Existing map JSON can also be imported for editing. The editor replaces the former separate JSON, polygon, and position scripts.
 
 ## Custom map format
 
-Maps are JSON files. To use a map in the web game, put the same file in both `server/data/maps/` (rules) and `docs/data/` (drawing). The host can then pick it in the lobby. The default is `classic_map.json`. A map has these top-level fields:
+Maps use matching nested paths: `server/data/maps/<map_id>/<map_id>.json` for rules and `docs/data/maps/<map_id>/<map_id>.json` for drawing. Keep these JSON files identical. Variants live only in `server/data/maps/<map_id>/variants/`; include `standard_variant.json` containing `{}` for the standard rules. The host can then pick the map in the lobby. The default map is `classic_map/classic_map.json` within each maps directory. A map has these top-level fields:
 
 | Field | Meaning |
 | --- | --- |
@@ -191,10 +205,16 @@ Drawing the map also needs layout data on each territory:
 - `army_pos` and `coast_pos` for land territories; `south_coast_pos` is also used for fleets on a south coast.
 - `supply_center_pos` for land supply centers.
 
-All positions are pixel coordinates within `width` by `height`. `var_name` appears in the included JSON but is not used. See `server/data/maps/classic_map.json` for a full example.
+All positions are pixel coordinates within `width` by `height`. `var_name` appears in the included JSON but is not used. See `server/data/maps/classic_map/classic_map.json` for a full example.
+
+### Variants
+
+Place variant JSON files in the map's `variants` directory on the server. The browser only needs the map JSON; the server sends variant powers, colors, and current ownership as game state.
+
+`add_power` is an array of power definitions with `name` and `color` (and optional `var_name`). `modify_ownership` is an array of objects with `territory_name` and `new_owner`, where the owner is a map or added power's name, or `""` to make the territory unowned. Ownership changes also set home ownership, so reassigned supply centers become build locations for the new owner. See `server/data/maps/classic_map/variants/8_players_variant.json` for an example.
 
 To run the command-line game with a custom map, from `server/`:
 
 ```bash
-python -c "from game.game import Game; Game(json_file='data/maps/my_map.json').do_gameplay_loop()"
+python -c "from game.game import Game; Game(json_file='data/maps/my_map/my_map.json').do_gameplay_loop()"
 ```

@@ -4,16 +4,40 @@ from game.adjudicator import Adjudicator
 from game.order_parser import OrderParser
 from game.renderer import BlankRenderer, CV2Renderer
 from game.order_generator import OrderGenerator
-from game.enums import ADJUSTMENT_PHASE, SPRING_RETREAT_PHASE, FALL_RETREAT_PHASE
+from game.enums import ADJUSTMENT_PHASE, SPRING_RETREAT_PHASE, FALL_RETREAT_PHASE, PLACEMENT_PHASE
+
+def starting_units_for(variant, player_count):
+    """Units each player places in an escalation game, by the number of players in the lobby."""
+    by_count = variant.get('starting_units_by_player_count') or variant.get('starting_unit_by_player_count') or {}
+    units = by_count.get(str(player_count))
+    if not isinstance(units, int) or isinstance(units, bool) or units < 1:
+        raise ValueError(f'The escalation variant does not support {player_count} players.')
+    return units
 
 class Game:
-    def __init__(self, json_file='data/maps/classic_map.json', start_phase=ADJUSTMENT_PHASE, render=True, allow_transformations=False):
+    def __init__(self, json_file='data/maps/classic_map/classic_map.json', start_phase=None, neutral_powers=None, render=True, allow_transformations=False, power_groups=None, variant=None, escalation_players=None):
+        self.variant = variant or {}
+        if neutral_powers is None:
+            neutral_powers = self.variant.get('make_neutral')
+        if power_groups is None:
+            groups = self.variant.get('power_groups')
+            power_groups = [list(group) for group in groups] if groups is not None else None
         # Create a map loader to load the json file and populate the rest of the objects
-        loader = MapLoader(json_file)
+        loader = MapLoader(json_file, variant=variant, escalation_players=escalation_players)
 
-        players, territories, supply_centers_to_win, width, height, vertices, water_color, territories_obj = loader.load_map_json()
+        players, territories, supply_centers_to_win, width, height, vertices, water_color, territories_obj, start_date = loader.load_map_json()
 
-        self.game_state = GameState(players, territories)
+        if power_groups is None and self.variant.get('coin_flip'):
+            power_groups = [[player.name] for player in players
+                            if player.name not in self.variant['coin_flip']
+                            and player.name not in (neutral_powers or [])]
+        escalation = bool(variant and variant.get('escalation'))
+        starting_units = starting_units_for(variant, len(players)) if escalation else 0
+
+        self.game_state = GameState(
+            players, territories, power_groups=power_groups, neutral_powers=neutral_powers, start_date=start_date,
+            escalation=escalation, starting_units=starting_units
+        )
         self.adjudicator = Adjudicator(self.game_state, supply_centers_to_win)
         self.order_generator = OrderGenerator(self.game_state, self.adjudicator)
         self.order_parser = OrderParser(self.adjudicator, self.game_state, self.order_generator)
@@ -22,9 +46,22 @@ class Game:
         else:
             self.renderer = BlankRenderer()
 
+        if start_phase is None:
+            start_phase = PLACEMENT_PHASE if escalation else ADJUSTMENT_PHASE
         self.game_state.set_phase(start_phase)
         if allow_transformations:
             self.order_parser.activate_transformations()
+
+        # If there are any neutral powers, build units on home supply centers at the start. These will do nothing else the rest of the game
+        if neutral_powers is not None:
+            self._init_neutral_powers(neutral_powers)
+
+    def _init_neutral_powers(self, neutral_powers):
+        for power_name in neutral_powers:
+            power = self.game_state.get_player(power_name)
+            for territory in self.game_state.territory_list:
+                if territory.home_owner == power and territory.is_supply_center:
+                    self.submit_order(f'Build A {territory.abbr}', power)
 
     def submit_order(self, order, owner=None):
         return self.order_parser.parse_order_string(order, owner)
@@ -56,7 +93,7 @@ class Game:
 
             # If there is a winner, render the final frame and break
             if self.game_state.winner is not None:
-                print(f'{self.game_state.winner.name} wins!')
+                print(f'{self.game_state.get_winner_name()} wins!')
                 self.renderer.render(wait=True)
                 break
 

@@ -10,7 +10,7 @@ from game.orders import AdvanceOrder
 from game.unit import Unit
 
 
-MAP = str(Path(__file__).resolve().parents[1] / 'data' / 'maps' / 'classic_map.json')
+MAP = str(Path(__file__).resolve().parents[1] / 'data' / 'maps' / 'classic_map' / 'classic_map.json')
 
 
 def new_game(phase=None):
@@ -124,6 +124,8 @@ def test_multiplayer_views_are_per_player_and_safe_for_spectators(monkeypatch):
     lobby = {
         'id': 'test-orders',
         'host': 'host',
+        'settings': {'map': 'classic_map'},
+        'variant': 'standard_variant',
         'players': [
             {'user_name': 'host', 'selected_power': 'France'},
             {'user_name': 'guest', 'selected_power': 'England'},

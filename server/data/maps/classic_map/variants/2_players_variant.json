@@ -1,0 +1,19 @@
+{
+    "power_groups": [
+        [
+            "England",
+            "France",
+            "Russia"
+        ], 
+        [
+            "Austria-Hungary",
+            "Germany",
+            "Turkey"
+        ]
+    ],
+    "coin_flip": [
+        "Italy"
+    ],
+    "win_count": 24,
+    "start_date": 1914
+}
