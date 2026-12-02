@@ -38,6 +38,8 @@ The free Render instance sleeps when idle, so the first request after a break ca
 3. **Lobby.** Each player picks a Great Power or chooses to spectate. The host picks the map and can load a save file from an earlier game. The host starts the game once everyone has chosen; powers nobody picked start vacant.
 4. **Playing.** Players submit orders for their own power; other players' orders stay hidden. The host clicks **Render Orders** to show everyone's orders, then **Resolve Orders** to adjudicate. After each resolution the host's browser downloads a save file. Games live only in the server's memory, so keep the latest save to restart a game if the server restarts.
 
+During Escalation's initial unit placement, the phase banner above the map names whose turn it is to place an army or fleet. It updates after each placement and is visible to players and spectators.
+
 Every player gets a secret token when they join. The server checks it on every connection, so players can act only for themselves and only the host can use host controls.
 
 The server rejects player and lobby names that contain obscene words ([server/name_filter.py](server/name_filter.py)). It is a basic filter: whole words are checked against the [better-profanity](https://github.com/snguyenthanh/better_profanity) word list, and a few strong words are caught anywhere in a name. Common leetspeak and accents are normalised first. Edit the `ALLOWED` list in that file to stop a harmless word being blocked.

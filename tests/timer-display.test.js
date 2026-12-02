@@ -62,6 +62,34 @@ function hidden(elements, id) {
     return elements[id].classList.contains('hidden');
 }
 
+test('phase banner names the current escalation placer and clears the label after placement', () => {
+    const elements = {
+        status: { textContent: '' },
+        units: { innerHTML: '' },
+        'map-orders': { replaceChildren() {} },
+    };
+    const context = vm.createContext({
+        document: { getElementById: id => elements[id] || null },
+        window: { diplomacy: {} },
+        mapData: { territories: [] },
+        updateOrderHighlights() {},
+    });
+    vm.runInContext(source.slice(source.indexOf('function setStatus('), source.indexOf('// Transient popup')), context);
+    vm.runInContext(source.slice(source.indexOf('function render(state)'), source.indexOf('function drawArrow(')), context);
+    const state = {
+        phase: 'Placement', year: 1901, player_power: 'Spectator',
+        players: [], territories: [], units: [], orders: [],
+    };
+    context.render({ ...state, placing_player: 'Alice' });
+    assert.equal(elements.status.textContent, "Placement phase, 1901 | Alice's turn to place an army or fleet");
+
+    context.render({ ...state, placing_player: 'Bob' });
+    assert.equal(elements.status.textContent, "Placement phase, 1901 | Bob's turn to place an army or fleet");
+
+    context.render({ ...state, phase: 'Spring', placing_player: null });
+    assert.equal(elements.status.textContent, 'Spring phase, 1901');
+});
+
 test('newly assigned powers update the player and produce one notification', () => {
     const { context, gameInfo, notifications } = createScreen(false);
     context.applyGameState({ player_power: 'France', valid_orders: [] });

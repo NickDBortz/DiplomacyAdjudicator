@@ -1643,7 +1643,10 @@ function render(state) {
         }
     }
 
-    setStatus(`${state.phase} phase, ${state.year}`);
+    const placementTurn = state.phase === 'Placement' && state.placing_player
+        ? ` | ${state.placing_player}'s turn to place an army or fleet`
+        : '';
+    setStatus(`${state.phase} phase, ${state.year}${placementTurn}`);
     const popup = document.getElementById('outcome-popup');
     if (popup && (state.winner || state.draw)) {
         popup.classList.remove('hidden');
