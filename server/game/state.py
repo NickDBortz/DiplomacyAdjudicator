@@ -1,7 +1,7 @@
-from game.enums import ADJUSTMENT_PHASE, SPRING_PHASE, SPRING_RETREAT_PHASE, FALL_PHASE, FALL_RETREAT_PHASE
+from game.enums import ADJUSTMENT_PHASE, SPRING_PHASE, SPRING_RETREAT_PHASE, FALL_PHASE, FALL_RETREAT_PHASE, HOME_PHASE, PLACEMENT_PHASE
 
 class GameState:
-    def __init__(self, players, territories, power_groups=None, neutral_powers=None, start_date=1901):
+    def __init__(self, players, territories, power_groups=None, neutral_powers=None, start_date=1901, escalation=False, starting_units=0):
         self.players = {}
         for player in players:
             self.players[player.name.lower()] = player 
@@ -15,7 +15,17 @@ class GameState:
         self.power_groups = power_groups
         self.neutral_powers = neutral_powers
 
+        self.escalation = escalation
+        self.starting_units = starting_units
+
         self.resolution_phases = [ADJUSTMENT_PHASE, SPRING_PHASE, SPRING_RETREAT_PHASE, FALL_PHASE, FALL_RETREAT_PHASE]
+        if escalation:
+            # Players choose home supply centers before building
+            self.resolution_phases.insert(0, HOME_PHASE)
+        self.cycle_length = len(self.resolution_phases)
+        if escalation:
+            # Placement happens once, before the first Spring, so it sits outside the yearly cycle
+            self.resolution_phases.append(PLACEMENT_PHASE)
         self.resolution_phase = 0
         
         self.year = start_date
@@ -95,9 +105,22 @@ class GameState:
         self.winner = winner
         self.winner_name = name or (winner.name if winner else None)
 
+    def current_placer(self):
+        """Escalation: the player whose turn it is to place a unit, or None when placement is over."""
+        if not self.escalation or self.get_phase() != PLACEMENT_PHASE or not self.player_list:
+            return None
+        placed = sum(len(player.units) for player in self.player_list)
+        if placed >= self.starting_units * len(self.player_list):
+            return None
+        return self.player_list[placed % len(self.player_list)]
+
     def advance_phase(self, skip_retreat=False, skip_adjustment=False):
+        if self.get_phase() == PLACEMENT_PHASE:
+            self.set_phase(SPRING_PHASE)
+            return
+
         self.resolution_phase += 1
-        if self.resolution_phase >= len(self.resolution_phases):
+        if self.resolution_phase >= self.cycle_length:
             self.resolution_phase = 0
             self.year += 1
 

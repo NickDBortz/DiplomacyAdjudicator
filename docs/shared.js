@@ -311,6 +311,13 @@ function phaseInfoLines(state, power) {
     } else if (state.phase === 'Spring Retreat' || state.phase === 'Fall Retreat') {
         lines.push(`Dislodged units for ${power}:`,
             ...mine.filter(u => u.dislodged).map(u => `- ${u.type} in ${u.dislodged_from}`));
+    } else if (state.phase === 'Placement') {
+        lines.push(state.placing_player === power
+            ? `Your turn: place an army or fleet on any open territory (${state.placements_remaining} placements left in total).`
+            : `Waiting for ${state.placing_player} to place a unit.`);
+    } else if (state.phase === 'Home Selection') {
+        lines.push(`Choose three home supply centers for ${power} from the supply centers you control:`,
+            ...player.supply_centers.map(c => `- ${c}`));
     } else if (state.phase === 'Adjustment') {
         const toBuild = player.units_to_build;
         lines.push(`Adjustment for ${power}:`);
@@ -431,13 +438,18 @@ function coastMoveChoices(unit, type, targets) {
 
 function orderDetails(text) {
     const parts = text.split(' ');
-    const adjustment = parts[0] === 'Build' || parts[0] === 'Remove';
-    const unit = adjustment ? parts[2].replace(/\([^)]*\)$/, '')
+    const adjustment = ['Build', 'Remove', 'Home'].includes(parts[0]);
+    const unit = adjustment ? adjustmentTerritory(parts).replace(/\([^)]*\)$/, '')
         : `${parts[0]} ${parts[1]}`;
     const action = adjustment ? parts[0] : parts[2].split('(')[0];
     const types = { H: 'Hold', '-': 'Move', S: 'Support', C: 'Convoy', T: 'Transform',
-        Build: 'Build', Remove: 'Remove' };
+        Build: 'Build', Remove: 'Remove', Home: 'Home' };
     return { text, unit, type: types[action] || action };
+}
+
+// "Build A PAR" and "Remove A PAR" name the territory third; "Home PAR" (escalation) names it second.
+function adjustmentTerritory(parts) {
+    return parts[0] === 'Home' ? parts[1] : parts[2];
 }
 
 function replaceOptions(select, placeholder, values, label = value => value) {
@@ -551,8 +563,8 @@ function orderHighlightData(unit, type, selected, orders, showTargets = false) {
         (!selected || o.text === selected));
     for (const order of matches) {
         const parts = order.text.split(' ');
-        const adjustment = parts[0] === 'Build' || parts[0] === 'Remove';
-        const origin = (adjustment ? parts[2] : parts[1]).replace(/\([^)]*\)$/, '');
+        const adjustment = ['Build', 'Remove', 'Home'].includes(parts[0]);
+        const origin = (adjustment ? adjustmentTerritory(parts) : parts[1]).replace(/\([^)]*\)$/, '');
         sources.add(origin);
         if (!adjustment || parts[0] === 'Remove') {
             addUnit(actors, adjustment ? parts[1] : parts[0], origin);
@@ -736,7 +748,7 @@ function selectMapTerritory(abbr) {
         renderOrderChoices();
         const sourceOrders = availableOrders.filter(order => order.unit === unitSelect.value &&
             (!typeSelect.value || order.type === typeSelect.value));
-        if (sourceOrders.length === 1 && ['Build', 'Remove'].includes(sourceOrders[0].type)) {
+        if (sourceOrders.length === 1 && ['Build', 'Remove', 'Home'].includes(sourceOrders[0].type)) {
             choiceSelect.value = sourceOrders[0].text;
             updateOrderHighlights();
             setPickerStatus(`Order selected: ${sourceOrders[0].text}. Submit to confirm.`);

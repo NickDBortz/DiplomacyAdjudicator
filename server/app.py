@@ -15,7 +15,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from game import web_api
-from game.enums import FALL_PHASE, FALL_RETREAT_PHASE
+from game.enums import FALL_PHASE, FALL_RETREAT_PHASE, PLACEMENT_PHASE
 from name_filter import clean_name
 
 MAX_SAVE_BYTES = 2_000_000
@@ -141,7 +141,33 @@ def _load_variant(map_id, variant_id):
     with open(MAPS_DIR / map_id / 'variants' / f'{variant_id}.json', 'r', encoding='utf-8') as variant_file:
         return json.load(variant_file)
 
+def _is_escalation(map_id, variant_id):
+    try:
+        return bool(_load_variant(map_id, variant_id).get('escalation'))
+    except (OSError, ValueError, AttributeError):
+        return False
+
+def _escalation_players(lobby):
+    """Escalation has no preexisting great powers: every non-spectator player is a power named after them."""
+    return [p['user_name'] for p in lobby['players'] if p['selected_power'] != SPECTATOR_POWER]
+
+def _default_escalation_powers(lobby):
+    if not _is_escalation(lobby['settings']['map'], lobby['variant']):
+        return
+    for player in lobby['players']:
+        if player['selected_power'] is None:
+            player['selected_power'] = player['user_name']
+
+def _power_choice_is_valid(lobby, user_name, power):
+    if power is None or power == SPECTATOR_POWER:
+        return True
+    if _is_escalation(lobby['settings']['map'], lobby['variant']):
+        return power == user_name
+    return power in _available_powers(lobby['settings']['map'], lobby['variant'])
+
 def _available_powers(map_id, variant_id):
+    if _is_escalation(map_id, variant_id):
+        return []
     try:
         with open(MAPS_DIR / f'{map_id}' / f'{map_id}.json', 'r', encoding='utf-8') as map_file:
             powers = sorted(player['name'] for player in json.load(map_file)['players'])
@@ -176,7 +202,9 @@ def hex_to_rgb(hex_str):
 def rgb_to_hex(rgb):
     return f'#{rgb[0]:02x}{rgb[1]:02x}{rgb[2]:02x}'
 
-def _power_colors(map_id, variant_id, groups=None):
+def _power_colors(map_id, variant_id, groups=None, game=None):
+    if _is_escalation(map_id, variant_id):
+        return {player.name: player.color for player in game.game_state.player_list} if game else {}
     try:
         with open(MAPS_DIR / f'{map_id}' / f'{map_id}.json', 'r', encoding='utf-8') as map_file:
             colors = {}
@@ -241,11 +269,14 @@ def _vacant_powers(lobby):
     if game is None or game.game_state.winner is not None or game.game_state.draw:
         return []
     state = game.game_state
-    available_powers = (
-        [' / '.join(group) for group in state.power_groups]
-        if state.power_groups is not None
-        else _available_powers(lobby['settings']['map'], lobby['variant'])
-    )
+    if state.escalation:
+        available_powers = [player.name for player in state.player_list]
+    else:
+        available_powers = (
+            [' / '.join(group) for group in state.power_groups]
+            if state.power_groups is not None
+            else _available_powers(lobby['settings']['map'], lobby['variant'])
+        )
     assigned = []
     for p in lobby['players']:
         power = p['selected_power']
@@ -299,7 +330,7 @@ def _snapshot(lobby):
         'ruleset': lobby.get('ruleset', 'normal'),
         'variant': lobby.get('variant', 'standard_variant'),
         'power_colors': _power_colors(lobby['settings']['map'], lobby.get('variant', 'standard_variant'),
-                                      game.game_state.power_groups if game else None),
+                                      game.game_state.power_groups if game else None, game),
         'settings': lobby['settings'],
         'prepared_save': lobby.get('prepared_save'),
         'vacant_powers': _vacant_powers(lobby),
@@ -383,6 +414,8 @@ def get_lobby_powers(lobby_id: str):
         if lobby is None:
             raise HTTPException(404, 'Lobby does not exist.')
         taken = {p['selected_power'] for p in lobby['players'] if p['selected_power']}
+        if _is_escalation(lobby['settings']['map'], lobby['variant']):
+            return [SPECTATOR_POWER]
         return [p for p in _available_powers(lobby['settings']['map'], lobby['variant']) if p not in taken]
 
 @app.get('/lobbies/{lobby_id}/colors')
@@ -395,7 +428,7 @@ def get_lobby_powers(lobby_id: str):
         game = _lobby_games.get(lobby_id) or _lobby_pending_games.get(lobby_id)
         return _power_colors(
             lobby['settings']['map'], lobby['variant'],
-            game.game_state.power_groups if game else None,
+            game.game_state.power_groups if game else None, game,
         )
 
 def _prune_join_requests(lobby):
@@ -441,6 +474,7 @@ def join_lobby(lobby_id: str, req: JoinRequest):
                     'lobby': _get_client_safe_lobby(lobby)}
         secret_token = _get_player_token()
         lobby['players'].append({'user_name': user_name, 'selected_power': None, 'secret_token': secret_token})
+        _default_escalation_powers(lobby)
         return {'ok': True, 'lobby': _get_client_safe_lobby(lobby), 'secret_token': secret_token}
 
 def _game_save_data(lobby):
@@ -481,6 +515,12 @@ def _restore_lobby_game(lobby, save_data):
         raise ValueError('Save file map does not match its game state.')
 
     initial_powers = _available_powers(map_id, variant_id)
+    if _is_escalation(map_id, variant_id):
+        initial_powers = game_data.get('escalation_players')
+        if (not isinstance(initial_powers, list) or not initial_powers
+                or any(not isinstance(power, str) for power in initial_powers)
+                or len(initial_powers) != len(set(initial_powers))):
+            raise ValueError('Save file has invalid escalation players.')
     initial_groups = [power.split(' / ') for power in initial_powers]
     coin_powers = _get_coin_flip_powers(map_id, variant_id)
     groups = save_data.get('power_groups')
@@ -723,7 +763,8 @@ def _view(lobby, powers, user_name):
     state['lobby_players'] = [p['user_name'] for p in lobby['players']]
     state['selected_powers'] = {p['user_name']: p['selected_power'] for p in lobby['players']}
     state['power_colors'] = _power_colors(lobby['settings']['map'], lobby['variant'],
-                                          _lobby_games[lobby['id']].game_state.power_groups)
+                                          _lobby_games[lobby['id']].game_state.power_groups,
+                                          _lobby_games[lobby['id']])
     state['eliminated_players'] = list(lobby.get('eliminated', []))
     state['connected_players'] = sorted(_connected_names(lobby))
     state['vacant_powers'] = _vacant_powers(lobby)
@@ -800,6 +841,8 @@ def _handle_game_message(lobby, user_name, kind, msg):
     if kind in ('reveal_orders', 'resolve'):
         if lobby['host'] != user_name:
             return fail('Only the host can do that.')
+        if game.game_state.get_phase() == PLACEMENT_PHASE:
+            return fail('Units are placed one at a time, in turn; there is nothing to resolve yet.')
         if kind == 'reveal_orders':
             lobby['orders_revealed'] = True
         else:
@@ -882,7 +925,11 @@ def _handle_game_message(lobby, user_name, kind, msg):
         return {'type': 'order_delete_result', 'ok': True, 'error': None, 'state': view}, _game_views(lobby)
 
     if kind == 'submit_order':
-        if lobby.get('orders_revealed'):
+        if game.game_state.get_phase() == PLACEMENT_PHASE:
+            placer = game.game_state.current_placer()
+            if placer not in players:
+                return fail(f'It is {placer.name}\'s turn to place a unit.' if placer else 'Placement is over.')
+        elif lobby.get('orders_revealed'):
             return fail('Orders are revealed; waiting for the host to resolve.')
         order = msg.get('order')
         if not isinstance(order, str) or not order.strip() or len(order) > MAX_ORDER_LENGTH:
@@ -1267,7 +1314,7 @@ async def _handle_message(lobby_id, user_name, raw):
                 power = (settings.get('power') or None) if isinstance(settings, dict) else None
                 taken = power not in (None, SPECTATOR_POWER) and any(
                     p['selected_power'] == power and p['user_name'] != user_name for p in lobby['players'])
-                if power is not None and power != SPECTATOR_POWER and power not in _available_powers(lobby['settings']['map'], lobby['variant']):
+                if not _power_choice_is_valid(lobby, user_name, power):
                     reply = {'type': 'error', 'message': 'Unknown power.'}
                 elif taken:
                     reply = {'type': 'error', 'message': 'That power is already taken.'}
@@ -1275,6 +1322,7 @@ async def _handle_message(lobby_id, user_name, raw):
                     for player in lobby['players']:
                         if player['user_name'] == user_name:
                             player['selected_power'] = power
+                    _default_escalation_powers(lobby)
                     payload = {'type': 'lobby_update', 'event': 'power_change', 'user_name': user_name, 'power': power, **_snapshot(lobby)}
         elif lobby['host'] != user_name:
             return
@@ -1290,6 +1338,7 @@ async def _handle_message(lobby_id, user_name, raw):
             # Powers differ per map, so picks are cleared.
             for player in lobby['players']:
                 player['selected_power'] = None
+            _default_escalation_powers(lobby)
             payload = {'type': 'lobby_update', 'event': 'map_change', 'user_name': user_name, **_snapshot(lobby)}
         elif kind == 'set_variant':
             settings = msg.get('settings')
@@ -1304,6 +1353,7 @@ async def _handle_message(lobby_id, user_name, raw):
             # Powers differ per variant, so picks are cleared.
             for player in lobby['players']:
                 player['selected_power'] = None
+            _default_escalation_powers(lobby)
             payload = {'type': 'lobby_update', 'event': 'variant_change', 'user_name': user_name, **_snapshot(lobby)}
         elif kind == 'set_ruleset':
             ruleset = msg.get('ruleset')
@@ -1329,6 +1379,11 @@ async def _handle_message(lobby_id, user_name, raw):
             ruleset = msg.get('ruleset', lobby.get('ruleset', 'normal'))
             variant = msg.get('variant', lobby.get('variant', 'standard'))
             map_id = lobby['settings']['map']
+            escalation = isinstance(variant, str) and _is_escalation(map_id, variant)
+            if escalation:
+                for p in lobby['players']:
+                    if p['selected_power'] not in (SPECTATOR_POWER, p['user_name']) and lobby['id'] not in _lobby_pending_games:
+                        p['selected_power'] = p['user_name']
             if not isinstance(ruleset, str) or ruleset not in CHAT_RULESETS:
                 reply = {'type': 'error', 'message': 'Unknown chat rules.'}
             elif not isinstance(variant, str) or variant not in _available_variants(map_id):
@@ -1339,7 +1394,7 @@ async def _handle_message(lobby_id, user_name, raw):
                 reply = {'type': 'error', 'message': 'At least one player must select a Great Power.'}
             elif lobby['id'] in _lobby_pending_games and variant != lobby['variant']:
                 reply = {'type': 'error', 'message': 'The selected variant does not match the loaded game.'}
-            elif any(p['selected_power'] != SPECTATOR_POWER and
+            elif not escalation and any(p['selected_power'] != SPECTATOR_POWER and
                      p['selected_power'] not in _available_powers(map_id, variant)
                      for p in lobby['players']) and lobby['id'] not in _lobby_pending_games:
                 reply = {'type': 'error', 'message': 'A selected Great Power is not available in this variant.'}
@@ -1353,6 +1408,14 @@ async def _handle_message(lobby_id, user_name, raw):
                 if groups is None and _get_coin_flip_powers(lobby['settings']['map'], lobby['variant']):
                     groups = [power.split(' / ') for power in _available_powers(lobby['settings']['map'], lobby['variant'])]
                 try:
+                    if game is None and escalation:
+                        names = _escalation_players(lobby)
+                        secrets.SystemRandom().shuffle(names)  # also the order players take turns placing
+                        game = web_api.new_game(
+                            str(MAPS_DIR / lobby['settings']['map'] / f"{lobby['settings']['map']}.json"),
+                            variant=_load_variant(lobby['settings']['map'], lobby['variant']),
+                            escalation_players=names,
+                        )
                     game = game or web_api.new_game(
                         str(MAPS_DIR / lobby['settings']['map'] / f"{lobby['settings']['map']}.json"),
                         neutral_powers=_get_neutral_powers(lobby['settings']['map'], lobby['variant']),

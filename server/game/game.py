@@ -4,17 +4,29 @@ from game.adjudicator import Adjudicator
 from game.order_parser import OrderParser
 from game.renderer import BlankRenderer, CV2Renderer
 from game.order_generator import OrderGenerator
-from game.enums import ADJUSTMENT_PHASE, SPRING_RETREAT_PHASE, FALL_RETREAT_PHASE
+from game.enums import ADJUSTMENT_PHASE, SPRING_RETREAT_PHASE, FALL_RETREAT_PHASE, PLACEMENT_PHASE
+
+def starting_units_for(variant, player_count):
+    """Units each player places in an escalation game, by the number of players in the lobby."""
+    by_count = variant.get('starting_units_by_player_count') or variant.get('starting_unit_by_player_count') or {}
+    units = by_count.get(str(player_count))
+    if not isinstance(units, int) or isinstance(units, bool) or units < 1:
+        raise ValueError(f'The escalation variant does not support {player_count} players.')
+    return units
 
 class Game:
-    def __init__(self, json_file='data/maps/classic_map.json', start_phase=ADJUSTMENT_PHASE, neutral_powers=None, render=True, allow_transformations=False, power_groups=None, variant=None):
+    def __init__(self, json_file='data/maps/classic_map.json', start_phase=None, neutral_powers=None, render=True, allow_transformations=False, power_groups=None, variant=None, escalation_players=None):
         # Create a map loader to load the json file and populate the rest of the objects
-        loader = MapLoader(json_file, variant=variant)
+        loader = MapLoader(json_file, variant=variant, escalation_players=escalation_players)
 
         players, territories, supply_centers_to_win, width, height, vertices, water_color, territories_obj, start_date = loader.load_map_json()
 
+        escalation = bool(variant and variant.get('escalation'))
+        starting_units = starting_units_for(variant, len(players)) if escalation else 0
+
         self.game_state = GameState(
-            players, territories, power_groups=power_groups, neutral_powers=neutral_powers, start_date=start_date
+            players, territories, power_groups=power_groups, neutral_powers=neutral_powers, start_date=start_date,
+            escalation=escalation, starting_units=starting_units
         )
         self.adjudicator = Adjudicator(self.game_state, supply_centers_to_win)
         self.order_generator = OrderGenerator(self.game_state, self.adjudicator)
@@ -24,6 +36,8 @@ class Game:
         else:
             self.renderer = BlankRenderer()
 
+        if start_phase is None:
+            start_phase = PLACEMENT_PHASE if escalation else ADJUSTMENT_PHASE
         self.game_state.set_phase(start_phase)
         if allow_transformations:
             self.order_parser.activate_transformations()

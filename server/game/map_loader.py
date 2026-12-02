@@ -4,9 +4,15 @@ from game.enums import NORTH_COAST, SOUTH_COAST
 from pathlib import Path
 import json
 
+ESCALATION_COLORS = [
+    '#C0392B', '#2980B9', '#27AE60', '#F1C40F', '#8E44AD', '#E67E22',
+    '#16A085', '#D35400', '#7F8C8D', '#E84393', '#6C5CE7', '#00B894',
+]
+
 class MapLoader:
-    def __init__(self, json_file='/data/maps/classic_map/classic_map.json', variant=None):
+    def __init__(self, json_file='/data/maps/classic_map/classic_map.json', variant=None, escalation_players=None):
         self.json_file = json_file
+        self.escalation_players = escalation_players
         self.variant = variant if variant is not None else {}
 
     def load_map_json(self):
@@ -20,7 +26,16 @@ class MapLoader:
             # ------ Create Game State ------
 
             # Load Players
-            players_obj = map_obj['players'] + self.variant.get('add_power', [])
+            escalation = bool(self.variant.get('escalation'))
+            if escalation:
+                if not self.escalation_players:
+                    raise ValueError('Escalation requires at least one player.')
+                players_obj = [
+                    {'name': name, 'color': ESCALATION_COLORS[i % len(ESCALATION_COLORS)]}
+                    for i, name in enumerate(self.escalation_players)
+                ]
+            else:
+                players_obj = map_obj['players'] + self.variant.get('add_power', [])
             players = []
             for player_obj in players_obj:
                 if any(player.name.lower() == player_obj['name'].lower() for player in players):
@@ -32,7 +47,11 @@ class MapLoader:
             territories_obj = map_obj['territories']
             territories_by_name = {territory['name']: territory for territory in territories_obj}
             player_names = {player.name for player in players}
-            for change in self.variant.get('modify_ownership', []):
+            for territory_obj in territories_obj:
+                if escalation:
+                    # Nothing is owned until units are placed, and home supply centers are chosen later
+                    territory_obj['owner'] = None
+            for change in ([] if escalation else self.variant.get('modify_ownership', [])):
                 name = change['territory_name']
                 owner = change['new_owner']
                 if name not in territories_by_name:

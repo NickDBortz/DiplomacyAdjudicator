@@ -1,5 +1,8 @@
 from game.orders import HoldOrder, BuildOrder
-from game.enums import HOLD, ADVANCE, SUPPORT, TRANSFORM, CONVOY, BUILD, DISBAND, ADJUSTMENT_PHASE, SPRING_PHASE, SPRING_RETREAT_PHASE, FALL_PHASE, FALL_RETREAT_PHASE
+from game.unit import Unit
+from game.enums import HOLD, ADVANCE, SUPPORT, TRANSFORM, CONVOY, BUILD, DISBAND, HOME, ADJUSTMENT_PHASE, SPRING_PHASE, SPRING_RETREAT_PHASE, FALL_PHASE, FALL_RETREAT_PHASE, HOME_PHASE
+
+HOME_SUPPLY_CENTERS = 3
 
 class Adjudicator:
     def __init__(self, game_state, supply_centers_to_win):
@@ -27,6 +30,12 @@ class Adjudicator:
         # If the phase is not a build phase, disallow build and disband orders
         if phase != ADJUSTMENT_PHASE and (order.type == BUILD or order.type == DISBAND):
             return False
+
+        # Home selection is only for the escalation home selection phase
+        if (order.type == HOME) != (phase == HOME_PHASE):
+            return False
+        if order.type == HOME:
+            return self._queue_home_order(order, owner)
         
         # If the phase is a build phase, disallow non-build and non-disband orders
         if phase == ADJUSTMENT_PHASE and order.type != BUILD and order.type != DISBAND:
@@ -38,6 +47,80 @@ class Adjudicator:
         
         self.game_state.queue_order(order)
         return True
+
+    def place_unit(self, order, owner):
+        """Escalation: players take turns placing one unit on any open territory; placement is immediate."""
+        state = self.game_state
+        if owner is None or order.type != BUILD or not order.is_valid or state.current_placer() != owner:
+            return False
+        territory = order.dest_territory
+        if territory.unit is not None:
+            return False
+
+        unit = Unit(owner, order.unit.type, territory)
+        territory.set_unit(unit, order.coast)
+        owner.add_unit(unit)
+        if state.current_placer() is None:
+            state.advance_phase()
+        return True
+
+    def _queue_home_order(self, order, owner):
+        queued = [o for o in self.game_state.get_orders() if o.type == HOME and o.unit.owner == order.unit.owner]
+        if any(o.dest_territory == order.dest_territory for o in queued):
+            return False
+        if len(queued) >= HOME_SUPPLY_CENTERS:
+            return False
+        self.game_state.queue_order(order)
+        return True
+
+    def _owned_supply_centers(self, player):
+        return [t for t in self.game_state.territory_list if t.is_supply_center and t.owner == player]
+
+    def needs_home_selection(self, player):
+        return len(self._owned_supply_centers(player)) > HOME_SUPPLY_CENTERS
+
+    def _resolve_home_orders(self):
+        """Each player ends up with up to three home supply centers, all of which they currently control.
+        Unchosen slots keep the previous homes that are still controlled, then fall back to alphabetical order."""
+        for player in self.game_state.player_list:
+            owned = sorted(self._owned_supply_centers(player), key=lambda t: t.name)
+            chosen = []
+            for order in self.game_state.get_orders():
+                if order.type == HOME and order.unit.owner == player and order.dest_territory in owned and order.dest_territory not in chosen:
+                    chosen.append(order.dest_territory)
+            chosen = chosen[:HOME_SUPPLY_CENTERS]
+            for territory in owned:
+                if len(chosen) >= HOME_SUPPLY_CENTERS:
+                    break
+                if territory.home_owner == player and territory not in chosen:
+                    chosen.append(territory)
+            for territory in owned:
+                if len(chosen) >= HOME_SUPPLY_CENTERS:
+                    break
+                if territory not in chosen:
+                    chosen.append(territory)
+
+            for territory in self.game_state.territory_list:
+                if territory.home_owner == player:
+                    territory.home_owner = None
+            for territory in chosen:
+                territory.home_owner = player
+
+    def _needs_adjustment(self):
+        return any(player.units_to_build(self.game_state.territory_list) != 0 for player in self.game_state.player_list)
+
+    def _skip_unneeded_escalation_phases(self):
+        """Home selection and adjustment only happen when someone has a decision or a unit to build/remove."""
+        state = self.game_state
+        while True:
+            phase = state.get_phase()
+            if phase == HOME_PHASE and not any(self.needs_home_selection(p) for p in state.player_list):
+                self._resolve_home_orders()
+                state.advance_phase()
+            elif phase == ADJUSTMENT_PHASE and not self._needs_adjustment():
+                state.advance_phase()
+            else:
+                return
 
     def resolve_orders(self):
         self.game_state.draw_votes = []
@@ -74,13 +157,20 @@ class Adjudicator:
                     if units_to_build != 0:
                         needs_adjustment = True
                 skip_adjustment = not needs_adjustment
+        elif phase == HOME_PHASE:
+            self._resolve_home_orders()
         elif phase == ADJUSTMENT_PHASE:
             self._resolve_adjustment_orders()
 
         # Clear orders
         self.game_state.clear_queued_orders()
 
-        self.game_state.advance_phase(skip_retreat, skip_adjustment)
+        if self.game_state.escalation:
+            # Phases that nobody needs are skipped one at a time instead of in pairs
+            self.game_state.advance_phase(skip_retreat)
+            self._skip_unneeded_escalation_phases()
+        else:
+            self.game_state.advance_phase(skip_retreat, skip_adjustment)
 
     def gather_dislodged(self, player=None):
         dislodged = []
