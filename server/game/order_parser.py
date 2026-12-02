@@ -1,7 +1,7 @@
 import re
-from game.orders import Order, BuildOrder, DisbandOrder, HoldOrder, AdvanceOrder, SupportOrder, TransformOrder, ConvoyOrder
+from game.orders import Order, BuildOrder, DisbandOrder, HoldOrder, AdvanceOrder, SupportOrder, TransformOrder, ConvoyOrder, HomeOrder
 from game.unit import Unit
-from game.enums import NORTH_COAST, SOUTH_COAST, ARMY, FLEET, BUILD, DISBAND, SPRING_RETREAT_PHASE, FALL_RETREAT_PHASE
+from game.enums import NORTH_COAST, SOUTH_COAST, ARMY, FLEET, BUILD, DISBAND, HOME, SPRING_RETREAT_PHASE, FALL_RETREAT_PHASE, PLACEMENT_PHASE
 
 class OrderParser:
     def __init__(self, adjudicator, game_state, order_generator):
@@ -56,8 +56,11 @@ class OrderParser:
         if not found:
             return False
 
-        order = self._parse_order_string(order_string)
+        order = self._parse_order_string(order_string, owner)
         if order is not None:
+            if self.game_state.get_phase() == PLACEMENT_PHASE:
+                # Placement is immediate and turn-based, so the order is never queued
+                return self.adjudicator.place_unit(order, owner)
             # Preserve shorthand input while recording its uniquely reachable coast.
             if (isinstance(order, AdvanceOrder) and order.unit.type == FLEET and order.coast is None
                     and order.dest_territory.north_coast):
@@ -70,13 +73,13 @@ class OrderParser:
                 return True
         return False
 
-    def _parse_order_string(self, order_string):
+    def _parse_order_string(self, order_string, owner=None):
         # Helper functions
         def expect_unit_type(split_order_string, idx):
             if idx < 0 or idx >= len(split_order_string):
                 raise Exception()
             unit_type = split_order_string[idx]
-            if unit_type not in ['a', 'f', BUILD.lower(), DISBAND.lower()]:
+            if unit_type not in ['a', 'f', BUILD.lower(), DISBAND.lower(), HOME.lower()]:
                 raise Exception()
             return ARMY if unit_type == 'a' else FLEET if unit_type == 'f' else unit_type
 
@@ -118,8 +121,13 @@ class OrderParser:
                 idx += 1
                 territory, coast = expect_territory_abbr(split_order_string, idx, allow_coast=True)
                 idx += 1
-                unit = Unit(territory.owner, unit_type, territory)
+                unit = Unit(owner if self.game_state.get_phase() == PLACEMENT_PHASE else territory.owner, unit_type, territory)
                 return BuildOrder(unit, territory, coast)
+
+            if unit_type == HOME.lower():
+                territory, _ = expect_territory_abbr(split_order_string, idx)
+                # The unit is only a placeholder that records who owns the order
+                return HomeOrder(Unit(owner if owner is not None else territory.owner, ARMY, territory), territory)
 
             if unit_type == DISBAND.lower():
                 unit_type = expect_unit_type(split_order_string, idx)

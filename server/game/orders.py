@@ -1,5 +1,5 @@
 from game.territory import LandTerritory, WaterTerritory
-from game.enums import NORTH_COAST, SOUTH_COAST, ARMY, FLEET, HOLD, ADVANCE, SUPPORT, TRANSFORM, CONVOY, BUILD, DISBAND
+from game.enums import NORTH_COAST, SOUTH_COAST, ARMY, FLEET, HOLD, ADVANCE, SUPPORT, TRANSFORM, CONVOY, BUILD, DISBAND, HOME
 
 class Order:
     def __init__(self, type, unit):
@@ -308,3 +308,22 @@ class DisbandOrder(Order):
 
     def __str__(self):
         return f'{self.unit} Removed from {self.unit.territory}'
+
+class HomeOrder(Order):
+    """Escalation only: designates an owned supply center as one of the player's home supply centers."""
+    def __init__(self, unit, territory):
+        self.dest_territory = territory
+        super().__init__(HOME, unit)
+
+    def match(self, other):
+        return isinstance(other, HomeOrder) and other.unit.owner == self.unit.owner and other.dest_territory == self.dest_territory
+
+    def validate(self):
+        territory = self.dest_territory
+        return territory.is_supply_center and territory.owner is not None and territory.owner == self.unit.owner
+
+    def activate(self):
+        pass
+
+    def __str__(self):
+        return f'{self.unit.owner.name} Home at {self.dest_territory}'

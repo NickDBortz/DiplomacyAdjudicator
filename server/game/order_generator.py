@@ -1,4 +1,4 @@
-from game.enums import ARMY, FLEET, ADJUSTMENT_PHASE, SPRING_PHASE, SPRING_RETREAT_PHASE, FALL_PHASE, FALL_RETREAT_PHASE, NORTH_COAST, SOUTH_COAST
+from game.enums import ARMY, FLEET, ADJUSTMENT_PHASE, SPRING_PHASE, SPRING_RETREAT_PHASE, FALL_PHASE, FALL_RETREAT_PHASE, HOME_PHASE, PLACEMENT_PHASE, NORTH_COAST, SOUTH_COAST
 from game.territory import LandTerritory, WaterTerritory
 
 class OrderGenerator:
@@ -8,12 +8,39 @@ class OrderGenerator:
 
     def generate_valid_orders(self, power=None):
         phase = self.game_state.get_phase()
-        if phase == ADJUSTMENT_PHASE:
+        if phase == PLACEMENT_PHASE:
+            return self._generate_valid_placement_orders(power)
+        elif phase == HOME_PHASE:
+            return self._generate_valid_home_orders(power)
+        elif phase == ADJUSTMENT_PHASE:
             return self._generate_valid_adjustment_orders(power)
         elif phase == SPRING_PHASE or phase == FALL_PHASE:
             return self._generate_valid_standard_orders(power)
         elif phase == SPRING_RETREAT_PHASE or phase == FALL_RETREAT_PHASE:
             return self._generate_valid_retreat_orders(power)
+
+    def _generate_valid_placement_orders(self, power=None):
+        valid_orders = []
+        if power is None or power != self.game_state.current_placer():
+            return valid_orders
+
+        for territory in self.game_state.territory_list:
+            if territory.unit is not None:
+                continue
+            if isinstance(territory, LandTerritory):
+                valid_orders.append(f'Build A {territory.abbr}')
+            if isinstance(territory, WaterTerritory) or territory.is_coast:
+                if len(territory.north_coast) > 0:
+                    valid_orders.append(f'Build F {territory.abbr}({NORTH_COAST})')
+                    valid_orders.append(f'Build F {territory.abbr}({SOUTH_COAST})')
+                else:
+                    valid_orders.append(f'Build F {territory.abbr}')
+        return valid_orders
+
+    def _generate_valid_home_orders(self, power=None):
+        if power is None or not self.adjudicator.needs_home_selection(power):
+            return []
+        return [f'Home {territory.abbr}' for territory in self.adjudicator._owned_supply_centers(power)]
     
     def _generate_valid_adjustment_orders(self, power=None):
         valid_orders = []

@@ -23,6 +23,14 @@
         </div>
         <div id="game-panel" class="sidebar-panel game-panel" role="tabpanel" aria-labelledby="game-tab">
         <div class="orders">
+          <label for="variant-select" class="section-header">Variant for New Game:</label>
+          <select id="variant-select" disabled>
+            <option value="standard_variant">Standard Variant</option>
+          </select>
+          <div id="escalation-player-count" hidden>
+            <label for="player-count">Escalation players:</label>
+            <select id="player-count"></select>
+          </div>
           <p class="section-header">Great Power:</p>
           <select name="Great Power" id="greatpower">
             <option value="">-- Select a Great Power --</option>
@@ -57,7 +65,7 @@
     </div>
   </div>
   <div id="main">
-    <div id="status">Loading…</div>
+    <div id="status" role="status" aria-live="polite" aria-atomic="true">Loading…</div>
     <p class="map-order-status">Select a power, then click a unit or its territory to choose an order. Review and submit it here or in the sidebar.</p>
     <p id="map-order-status" class="map-order-status" aria-live="polite"></p>
     <div id="map-order-controls" class="map-order-controls">

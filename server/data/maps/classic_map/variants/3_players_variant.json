@@ -1,0 +1,17 @@
+{
+    "power_groups": [
+        [
+            "England",
+            "Germany",
+            "Austria-Hungary"
+        ], 
+        [
+            "Russia",
+            "Italy"
+        ],
+        [
+            "France",
+            "Turkey"
+        ]
+    ]
+}
